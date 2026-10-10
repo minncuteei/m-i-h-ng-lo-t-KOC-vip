@@ -63,12 +63,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Actions
   const statusQuickText = document.getElementById("statusQuickText");
   const btnConflictCheck = document.getElementById("btnConflictCheck");
-  const btnDryRun = document.getElementById("btnDryRun");
   const btnSendReal = document.getElementById("btnSendReal");
 
   // Execution Panel
   const executionPanel = document.getElementById("executionPanel");
   const mSent = document.getElementById("mSent");
+  const mSentLabel = document.getElementById("mSentLabel");
   const mSkipped = document.getElementById("mSkipped");
   const mFailed = document.getElementById("mFailed");
   const mReset = document.getElementById("mReset");
@@ -1442,7 +1442,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  // 6. Kiểm trùng (Conflict Check nhanh)
+  // 6. Kiểm trùng — Pre-filter toàn bộ KOC, không tạo nhóm, hiển thị kết quả trong Execution Panel
   btnConflictCheck.addEventListener("click", async () => {
     if (!activeTikTokTab) {
       alert("Vui lòng mở tab TikTok Affiliate trước khi kiểm tra.");
@@ -1458,198 +1458,127 @@ document.addEventListener("DOMContentLoaded", async () => {
       return;
     }
 
-    statusQuickText.textContent = "Đang kiểm trùng trên TikTok...";
+    // Nếu đang có tiến trình gửi thật chạy, không cho override
+    if (currentRunId && !executionPanel.hidden) {
+      const ok = await showCustomConfirmDialog({
+        title: "ĐANG CÓ ĐỢT MỜI CHẠY",
+        subtitle: "Bạn có muốn dừng đợt hiện tại để kiểm trùng toàn bộ không?",
+        icon: "⚠️",
+        isDanger: true,
+        confirmText: "Dừng & Kiểm trùng",
+        cancelText: "Quay lại"
+      });
+      if (!ok) return;
+      await chrome.runtime.sendMessage({
+        type: "KOCVIP_INVITE_CONTROL",
+        payload: { action: "stop", serverRunId: currentRunId }
+      }).catch(() => {});
+    }
+
     btnConflictCheck.disabled = true;
+    statusQuickText.textContent = "Đang kiểm trùng toàn bộ KOC...";
 
     try {
-      const targetChunk = kocList.slice(0, 50).map(k => ({
-        creatorOecId: k.creatorOecId || "",
-        handle: k.handle || "",
-      }));
       const selectedProducts = rawProducts.filter(p => selectedProductIds.has(p.productId));
       const realShopId = activeTikTokTab.shopId || (activeTikTokTab.url ? new URL(activeTikTokTab.url).searchParams.get("shop_id") || new URL(activeTikTokTab.url).searchParams.get("oec_seller_id") : "") || "7495640849659693211";
       const realRegion = activeTikTokTab.shopRegion || (activeTikTokTab.url ? new URL(activeTikTokTab.url).searchParams.get("shop_region") : "") || "VN";
 
-      const res = await chrome.runtime.sendMessage({
-        type: "KOCVIP_START_INVITE",
-        payload: {
-          manifest: {
-            shopId: realShopId,
-            region: realRegion,
-            serverRunId: `dry_run_${Date.now()}`,
-            dryRunOnly: true,
-            draft: {
-              title: inputTitle.value.trim() || generateDefaultTitle(),
-              expiresAt: inputExpiresAt.value,
-              contentPreference: selectContentType.value,
-              commission: Number(inputCommission.value || 8),
-              adsCommission: Number(inputAdsCommission.value || 2),
-              products: selectedProducts.map(p => ({
-                productId: p.productId,
-                title: p.title,
-                target_commission: Math.round(Number(inputCommission.value || 8) * 100),
-                target_ads_commission: Math.round(Number(inputAdsCommission.value || 2) * 100),
-              })),
-              recipients: targetChunk,
-              tuXuLyTrung: selectConflictResolve ? selectConflictResolve.value === "resolve" : false,
-            },
-          },
-        },
-      });
-      statusQuickText.textContent = "Đã gửi yêu cầu kiểm trùng sang tab TikTok.";
-    } catch (err) {
-      statusQuickText.textContent = `Lỗi kiểm trùng: ${err.message}`;
-    } finally {
-      btnConflictCheck.disabled = false;
-    }
-  });
+      // Tạo manifest với dryRunOnly=true — executor sẽ pre-filter TẤT CẢ chunks
+      // rồi báo cáo số trùng mà không bao giờ tạo nhóm
+      const runId = `check_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      currentRunId = runId;
 
-  // 6b. Kiểm tra cấu hình (1 KOC) - Chế độ cô lập lỗi trước khi chạy hàng loạt
-  btnDryRun.addEventListener("click", async () => {
-    if (!validateTitleLength()) return;
-    if (!activeTikTokTab) {
-      alert("Chưa kết nối tab TikTok Affiliate. Vui lòng mở https://affiliate.tiktok.com và đăng nhập shop.");
-      return;
-    }
+      const allRecipients = kocList.map(k => ({
+        creatorOecId: k.creatorOecId || "",
+        handle: k.handle || "",
+        status: "local_pending",
+      }));
 
-    if (!rawProducts.length || !selectedProductIds.size) {
-      alert("Chưa chọn sản phẩm nào! Vui lòng tích chọn ít nhất 1 sản phẩm bán chạy.");
-      return;
-    }
-
-    const selectedProducts = rawProducts.filter(p => selectedProductIds.has(p.productId));
-    if (!selectedProducts.length) {
-      alert("Không tìm thấy sản phẩm hợp lệ trong danh mục đã chọn.");
-      return;
-    }
-
-    if (!kocList.length) {
-      alert("Chưa có KOC nào. Hãy bấm '📋 Nhập KOC' để dán ít nhất 1 ID KOC.");
-      kocDrawerOverlay.hidden = false;
-      return;
-    }
-
-    // Ưu tiên lấy 1 KOC đã có OEC ID số
-    let sampleKoc = kocList.find(k => !!k.creatorOecId && /^\d{8,}$/.test(k.creatorOecId));
-    if (!sampleKoc) {
-      sampleKoc = kocList[0];
-      if (!sampleKoc.creatorOecId && sampleKoc.handle) {
-        statusQuickText.textContent = `Đang tra cứu ID cho @${sampleKoc.handle}...`;
-        try {
-          const lookupRes = await chrome.runtime.sendMessage({
-            type: "KOCVIP_LOOKUP_HANDLES",
-            payload: { handles: [sampleKoc.handle] },
-          });
-          const verified = lookupRes?.data?.verified || [];
-          if (verified.length > 0) {
-            sampleKoc.creatorOecId = verified[0].creatorOecId;
-          }
-        } catch { }
+      // Chia chunks đúng như gửi thật — mỗi chunk 50 KOC
+      const chunkSize = 50;
+      const chunks = [];
+      for (let i = 0; i < allRecipients.length; i += chunkSize) {
+        const batch = allRecipients.slice(i, i + chunkSize);
+        const ci = Math.floor(i / chunkSize) + 1;
+        chunks.push({
+          chunkId: `${runId}_c${ci}`,
+          serverRunId: runId,
+          groupName: `_check_${ci}`,
+          soNhomDaMo: ci,
+          status: "local_pending",
+          recipients: batch,
+        });
       }
-    }
 
-    if (!sampleKoc?.creatorOecId && !sampleKoc?.handle) {
-      alert("Không tìm thấy KOC hợp lệ để kiểm tra cấu hình.");
-      return;
-    }
+      const manifest = {
+        serverRunId: runId,
+        shopId: realShopId,
+        region: realRegion,
+        totalKocs: kocList.length,
+        dryRunOnly: true,          // ← executor sẽ KHÔNG tạo nhóm
+        chunks,
+        draft: {
+          title: "_conflict_check_",
+          expiresAt: inputExpiresAt.value,
+          contentPreference: selectContentType.value,
+          commission: Number(inputCommission.value || 8),
+          adsCommission: Number(inputAdsCommission.value || 2),
+          tuXuLyTrung: false,      // không tự giải trùng trong chế độ kiểm tra
+          products: selectedProducts.map(p => ({
+            productId: p.productId,
+            title: p.title,
+            target_commission: Math.round(Number(inputCommission.value || 8) * 100),
+            target_ads_commission: Math.round(Number(inputAdsCommission.value || 2) * 100),
+          })),
+          recipients: allRecipients,
+        },
+      };
 
-    const confirmed = await showCustomConfirmDialog({
-      title: "KIỂM TRA CẤU HÌNH (1 KOC)",
-      subtitle: "Gửi thử 1 lời mời thật duy nhất để cô lập lỗi payload/sản phẩm với TikTok",
-      icon: "🧪",
-      isDanger: false,
-      confirmText: "Bắt đầu kiểm tra",
-      cancelText: "Quay lại",
-      items: [
-        { icon: "👤", label: "KOC thử nghiệm", valueHtml: `<span class="confirm-chip purple">${escapeHtml(sampleKoc.creatorOecId || sampleKoc.handle)}</span>` },
-        { icon: "🛍️", label: "Sản phẩm", valueHtml: `<span class="confirm-chip blue">${formatNumberVN(selectedProducts.length)} SP đã chọn</span>` },
-        { icon: "💰", label: "Hoa hồng", valueHtml: `<span class="confirm-chip green">Thường ${inputCommission.value}% • Ads ${inputAdsCommission.value}%</span>` },
-        { icon: "🏷️", label: "Tên chiến dịch", valueHtml: `<span class="confirm-chip slate">${escapeHtml(inputTitle.value || "KOCVIP")}</span>` }
-      ],
-      notice: "Lời mời thử nghiệm sẽ được gửi lên TikTok Shop để kiểm tra tính tương thích."
-    });
-    if (!confirmed) return;
+      // Mở Execution Panel để hiển thị tiến trình kiểm trùng
+      executionPanel.removeAttribute("hidden");
+      executionPanel.style.display = "flex";
+      mSent.textContent = "0";
+      if (mSentLabel) mSentLabel.textContent = "KOC Sạch";
+      mSkipped.textContent = "0";
+      mFailed.textContent = "0";
+      mReset.textContent = "0";
+      execProgressBar.style.width = "0%";
+      execProgressPercent.textContent = "0%";
+      execProgressStatus.textContent = `Đang kiểm trùng ${kocList.length} KOC (không tạo nhóm)...`;
+      btnExecPause.hidden = true;
+      btnExecResume.hidden = true;
+      btnExecStop.hidden = false;
+      btnExecClose.hidden = false;
+      btnExecClose.textContent = "✕ Đóng bảng";
+      if (execTopReasonsBox) execTopReasonsBox.hidden = true;
+      if (execTopReasonsList) execTopReasonsList.innerHTML = "";
+      execLogContent.innerHTML = "";
+      appendExecLog(`[KIỂM TRÙNG] Bắt đầu kiểm tra ${kocList.length} KOC trên ${chunks.length} chunk (chế độ xem, không gửi)...`);
 
-    executionPanel.hidden = false;
-    mSent.textContent = "0";
-    mSkipped.textContent = "0";
-    mFailed.textContent = "0";
-    mReset.textContent = "0";
-    execProgressBar.style.width = "0%";
-    execProgressPercent.textContent = "0%";
-    execProgressStatus.textContent = "Đang kiểm tra cấu hình với 1 KOC...";
-    execLogContent.innerHTML = "";
-    appendExecLog(`[TEST 1 KOC] Khởi tạo đợt kiểm tra cấu hình cho KOC: ${sampleKoc.creatorOecId || sampleKoc.handle}...`);
-
-    const runId = `test_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    currentRunId = runId;
-
-    const realShopId = activeTikTokTab.shopId || (activeTikTokTab.url ? new URL(activeTikTokTab.url).searchParams.get("shop_id") || new URL(activeTikTokTab.url).searchParams.get("oec_seller_id") : "") || "7495640849659693211";
-    const realRegion = activeTikTokTab.shopRegion || (activeTikTokTab.url ? new URL(activeTikTokTab.url).searchParams.get("shop_region") : "") || "VN";
-    const baseTitle = (inputTitle.value.trim() || generateDefaultTitle()).replace(/_N\d+$/i, "");
-    const testGroupName = `${baseTitle}_TEST`;
-
-    const recipient = [{
-      creatorOecId: sampleKoc.creatorOecId || "",
-      handle: sampleKoc.handle || "",
-      status: "local_pending",
-    }];
-
-    const chunk = {
-      chunkId: `${runId}_c1`,
-      serverRunId: runId,
-      groupName: testGroupName,
-      soNhomDaMo: 1,
-      status: "local_pending",
-      recipients: recipient,
-    };
-
-    const manifest = {
-      serverRunId: runId,
-      shopId: realShopId,
-      region: realRegion,
-      totalKocs: 1,
-      chunks: [chunk],
-      draft: {
-        title: testGroupName,
-        expiresAt: inputExpiresAt.value,
-        contentPreference: selectContentType.value,
-        commission: Number(inputCommission.value || 8),
-        adsCommission: Number(inputAdsCommission.value || 2),
-        shareAfterInvite: false,
-        zalo: inputZalo.value.trim(),
-        facebook: inputFacebook.value.trim(),
-        message: inputMessage.value.trim(),
-        tuXuLyTrung: selectConflictResolve ? selectConflictResolve.value === "resolve" : false,
-        sampleEnabled: chkSampleEnabled ? chkSampleEnabled.checked : true,
-        sampleApprovalMode: document.querySelector('input[name="sampleApprovalMode"]:checked')?.value || "manual",
-        products: selectedProducts.map(p => ({
-          productId: p.productId,
-          title: p.title,
-          target_commission: Math.round(Number(inputCommission.value || 8) * 100),
-          target_ads_commission: Math.round(Number(inputAdsCommission.value || 2) * 100),
-        })),
-        recipients: recipient,
-      },
-    };
-
-    try {
+      // Lưu manifest & chunks vào DB rồi khởi động
       await chrome.runtime.sendMessage({
         type: "KOCVIP_LOCAL_DB",
         payload: { op: "saveManifest", manifest },
       });
-      await chrome.runtime.sendMessage({
-        type: "KOCVIP_LOCAL_DB",
-        payload: { op: "saveChunk", manifest, chunk },
-      });
+      for (const c of chunks) {
+        await chrome.runtime.sendMessage({
+          type: "KOCVIP_LOCAL_DB",
+          payload: { op: "saveChunk", manifest, chunk: c },
+        });
+      }
+
       const res = await chrome.runtime.sendMessage({
         type: "KOCVIP_START_INVITE",
         payload: { manifest },
       });
-      if (!res?.success) throw new Error(res?.error || "Không thể khởi động kiểm tra");
-      appendExecLog("Đã gửi đợt kiểm tra 1 KOC sang Content Script.");
+      if (!res?.success) throw new Error(res?.error || "Không thể khởi động kiểm trùng");
+      appendExecLog("Đã gửi yêu cầu kiểm trùng sang Content Script — theo dõi kết quả bên dưới.");
+      statusQuickText.textContent = "";
     } catch (err) {
-      appendExecLog(`Lỗi kiểm tra cấu hình: ${err.message}`, true);
+      statusQuickText.textContent = `Lỗi kiểm trùng: ${err.message}`;
+      appendExecLog(`Lỗi khởi động kiểm trùng: ${err.message}`, true);
+    } finally {
+      btnConflictCheck.disabled = false;
     }
   });
 
@@ -1728,6 +1657,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       executionPanel.removeAttribute("hidden");
       executionPanel.style.display = "flex";
       mSent.textContent = "0";
+      if (mSentLabel) mSentLabel.textContent = "Thành công";
       mSkipped.textContent = "0";
       mFailed.textContent = "0";
       mReset.textContent = "0";
@@ -2530,38 +2460,41 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (lastReportedRunId === runId) return;
     lastReportedRunId = runId;
 
+    const isDryRun = Boolean(runId.startsWith("check_") || runId.startsWith("dry_run_") || stats?.dryRunOnly || stats?.isDryRun);
+
     const modal = document.getElementById("completionReportModal");
     const backdrop = document.getElementById("completionReportBackdrop");
     const closeBtn = document.getElementById("completionReportCloseBtn");
-    const btnClose = document.getElementById("btnReportClose");
-    const btnExport = document.getElementById("btnReportExportExcel");
-    const btnCopy = document.getElementById("btnReportCopyKoc");
+    const reportIconBadge = document.getElementById("reportIconBadge");
+    const reportTitle = document.getElementById("reportTitle");
+    const reportSubtitle = document.getElementById("reportSubtitle");
+    const reportHeader = document.getElementById("reportHeader");
 
+    const reportSentLabel = document.getElementById("reportSentLabel");
     const reportSent = document.getElementById("reportSent");
+    const reportSkippedLabel = document.getElementById("reportSkippedLabel");
     const reportSkipped = document.getElementById("reportSkipped");
+    const reportFailedLabel = document.getElementById("reportFailedLabel");
     const reportFailed = document.getElementById("reportFailed");
+    const reportFailedBox = document.getElementById("reportFailedBox");
     const reportTime = document.getElementById("reportTime");
     const reportCampInfo = document.getElementById("reportCampInfo");
+    const footer = document.getElementById("completionReportFooter");
 
     if (!modal) return;
 
-    if (reportSent) reportSent.textContent = formatNumberVN(stats.sent || 0);
-    if (reportSkipped) reportSkipped.textContent = formatNumberVN(stats.skipped || 0);
-    if (reportFailed) reportFailed.textContent = formatNumberVN(stats.failed || 0);
+    const cleanCount = stats.sent || 0;
+    const skippedCount = stats.skipped || 0;
+    const failedCount = stats.failed || 0;
+    const totalCount = stats.total || (cleanCount + skippedCount + failedCount);
+
+    if (reportSent) reportSent.textContent = formatNumberVN(cleanCount);
+    if (reportSkipped) reportSkipped.textContent = formatNumberVN(skippedCount);
+    if (reportFailed) reportFailed.textContent = formatNumberVN(failedCount);
     if (reportTime) {
       const ms = stats.elapsedMs || 0;
       reportTime.textContent = formatStopwatch(ms);
     }
-    if (reportCampInfo) {
-      reportCampInfo.innerHTML = `Đợt mời: <b>${escapeHtml(stats.title || "KOC VIP")}</b> • Tổng xử lý: <b>${formatNumberVN(stats.total || 0)} KOC</b>`;
-    }
-
-    // Tự động xóa danh sách KOC đã nhập khi hoàn tất
-    clearCompletedKocInput();
-
-    modal.hidden = false;
-    modal.removeAttribute("hidden");
-    modal.style.display = "flex";
 
     function closeModal() {
       modal.hidden = true;
@@ -2572,89 +2505,262 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     if (closeBtn) closeBtn.onclick = closeModal;
     if (backdrop) backdrop.onclick = closeModal;
-    if (btnClose) btnClose.onclick = closeModal;
 
-    if (btnExport) {
-      btnExport.onclick = async () => {
-        btnExport.disabled = true;
-        btnExport.textContent = "⏳ Đang xuất...";
-        try {
-          const res = await chrome.runtime.sendMessage({
-            type: "KOCVIP_LOCAL_DB",
-            payload: { op: "listChunks", serverRunId: runId },
-          });
-          const chunks = res?.data || [];
-          const kocs = [];
-          for (const c of chunks) {
-            for (const r of (c.recipients || [])) {
-              kocs.push({
-                handle: r.handle || "",
-                nickName: r.nickName || "",
-                creatorOecId: r.creatorOecId || "",
-                status: r.status || "",
-                reason: r.reason || "",
-                invitationId: c.invitationId || "",
-                groupName: c.groupName || ""
+    if (isDryRun) {
+      // ===== GIAO DIỆN BÁO CÁO KIỂM TRÙNG (PRE-FILTER) =====
+      if (reportIconBadge) {
+        reportIconBadge.textContent = "🔍";
+        reportIconBadge.style.background = "rgba(59,130,246,0.2)";
+        reportIconBadge.style.borderColor = "#3B82F6";
+      }
+      if (reportTitle) {
+        reportTitle.textContent = "KẾT QUẢ KIỂM TRÙNG KOC";
+        reportTitle.style.color = "#3B82F6";
+      }
+      if (reportSubtitle) {
+        reportSubtitle.textContent = `Đã kiểm tra xong ${formatNumberVN(totalCount)} KOC trên TikTok (chế độ xem trước, không tạo nhóm)`;
+      }
+      if (reportSentLabel) {
+        reportSentLabel.textContent = "🟢 KOC SẠCH (HỢP LỆ)";
+      }
+      if (reportSkippedLabel) {
+        reportSkippedLabel.textContent = "🟠 KOC TRÙNG (CÓ LỜI MỜI)";
+      }
+      if (reportFailedBox) {
+        reportFailedBox.hidden = true;
+      }
+
+      if (reportCampInfo) {
+        if (skippedCount > 0) {
+          reportCampInfo.innerHTML = `⚠️ Phát hiện <b>${formatNumberVN(skippedCount)} KOC bị trùng</b> (đang có lời mời hiệu lực tại shop). Bạn có thể bấm nút dưới để loại bỏ KOC trùng hoặc gửi ngay cho KOC sạch.`;
+        } else {
+          reportCampInfo.innerHTML = `✨ Tuyệt vời! Toàn bộ <b>${formatNumberVN(totalCount)} KOC đều sạch</b> (chưa vướng lời mời) và sẵn sàng nhận lời mời mới.`;
+        }
+      }
+
+      // Xây dựng các nút hành động cho Kiểm trùng
+      if (footer) {
+        footer.innerHTML = `
+          <button type="button" id="btnReportRemoveDuplicates" class="secondary-button-sm" style="padding: 7px 14px; font-size: 12px; font-weight: 600; background: rgba(245,158,11,0.15); color: #F59E0B; border: 1px solid #F59E0B;">
+            🧹 Loại bỏ KOC trùng (${formatNumberVN(skippedCount)})
+          </button>
+          <button type="button" id="btnReportSendClean" class="danger-button solid" style="padding: 7px 16px; font-size: 12px; font-weight: 600;">
+            🚀 Gửi thật ngay (${formatNumberVN(cleanCount)} KOC sạch)
+          </button>
+          <button type="button" id="btnReportKeepAll" class="secondary-button ghost" style="padding: 7px 14px; font-size: 12px;">
+            ✕ Giữ nguyên & Đóng
+          </button>
+        `;
+
+        const btnRemoveDuplicates = document.getElementById("btnReportRemoveDuplicates");
+        const btnSendClean = document.getElementById("btnReportSendClean");
+        const btnKeepAll = document.getElementById("btnReportKeepAll");
+
+        // Hàm lọc bỏ KOC trùng từ dữ liệu đã kiểm tra
+        async function applyFilterRemoveDuplicates() {
+          try {
+            const res = await chrome.runtime.sendMessage({
+              type: "KOCVIP_LOCAL_DB",
+              payload: { op: "listChunks", serverRunId: runId },
+            });
+            const chunks = res?.data || [];
+            const conflictOecIds = new Set();
+            const conflictHandles = new Set();
+
+            for (const c of chunks) {
+              for (const r of (c.recipients || [])) {
+                if (r.status === "skipped") {
+                  if (r.creatorOecId) conflictOecIds.add(String(r.creatorOecId).trim());
+                  if (r.handle) conflictHandles.add(String(r.handle).trim().toLowerCase().replace(/^@/, ""));
+                }
+              }
+            }
+
+            const cleanKocs = kocList.filter(k => {
+              const oec = String(k.creatorOecId || "").trim();
+              const handle = String(k.handle || "").trim().toLowerCase().replace(/^@/, "");
+              if (oec && conflictOecIds.has(oec)) return false;
+              if (handle && conflictHandles.has(handle)) return false;
+              return true;
+            });
+
+            kocList = cleanKocs;
+            const lines = kocList.map(k => {
+              if (k.handle) return k.handle.startsWith("@") ? k.handle : `@${k.handle}`;
+              return k.creatorOecId;
+            });
+            if (kocDrawerText) kocDrawerText.value = lines.join("\n");
+            updateKocListFromText();
+            saveSettings();
+            return cleanKocs;
+          } catch (e) {
+            console.error("applyFilterRemoveDuplicates error:", e);
+            return kocList;
+          }
+        }
+
+        if (btnRemoveDuplicates) {
+          btnRemoveDuplicates.onclick = async () => {
+            btnRemoveDuplicates.disabled = true;
+            btnRemoveDuplicates.textContent = "⏳ Đang lọc...";
+            const clean = await applyFilterRemoveDuplicates();
+            closeModal();
+            alert(`🧹 Đã loại bỏ ${skippedCount} KOC trùng!\n\nDanh sách hiện còn ${clean.length} KOC sạch đã sẵn sàng.`);
+          };
+        }
+
+        if (btnSendClean) {
+          btnSendClean.onclick = async () => {
+            btnSendClean.disabled = true;
+            btnSendClean.textContent = "⏳ Đang chuẩn bị...";
+            await applyFilterRemoveDuplicates();
+            closeModal();
+            setTimeout(() => {
+              if (btnSendReal) btnSendReal.click();
+            }, 200);
+          };
+        }
+
+        if (btnKeepAll) {
+          btnKeepAll.onclick = closeModal;
+        }
+      }
+
+    } else {
+      // ===== GIAO DIỆN BÁO CÁO GỬI THẬT (COMPLETED RUN) =====
+      if (reportIconBadge) {
+        reportIconBadge.textContent = "🎉";
+        reportIconBadge.style.background = "rgba(16,185,129,0.2)";
+        reportIconBadge.style.borderColor = "#10B981";
+      }
+      if (reportTitle) {
+        reportTitle.textContent = "ĐÃ HOÀN TẤT ĐỢT MỜI KOC!";
+        reportTitle.style.color = "#10B981";
+      }
+      if (reportSubtitle) {
+        reportSubtitle.textContent = "Toàn bộ KOC trong danh sách đã được xử lý xong";
+      }
+      if (reportSentLabel) {
+        reportSentLabel.textContent = "✅ THÀNH CÔNG";
+      }
+      if (reportSkippedLabel) {
+        reportSkippedLabel.textContent = "⏭️ BỎ QUA / TRÙNG";
+      }
+      if (reportFailedBox) {
+        reportFailedBox.hidden = false;
+      }
+      if (reportCampInfo) {
+        reportCampInfo.innerHTML = `Đợt mời: <b>${escapeHtml(stats.title || "KOC VIP")}</b> • Tổng xử lý: <b>${formatNumberVN(totalCount)} KOC</b>`;
+      }
+
+      // Tự động xóa danh sách KOC đã nhập khi gửi thật thành công
+      clearCompletedKocInput();
+
+      if (footer) {
+        footer.innerHTML = `
+          <button type="button" id="btnReportExportExcel" class="secondary-button-sm" style="padding: 6px 14px; font-size: 12px; background: rgba(16,185,129,0.15); color: #10B981; border: 1px solid #10B981;">📊 Xuất Excel</button>
+          <button type="button" id="btnReportCopyKoc" class="secondary-button-sm" style="padding: 6px 14px; font-size: 12px;">📋 Copy KOC</button>
+          <button type="button" id="btnReportClose" class="primary-button-sm" style="padding: 7px 20px; font-size: 13px; font-weight: 700; background: linear-gradient(135deg, #10B981, #059669); color: #fff; border: none; border-radius: 8px; cursor: pointer;">✓ Xong</button>
+        `;
+
+        const btnExport = document.getElementById("btnReportExportExcel");
+        const btnCopy = document.getElementById("btnReportCopyKoc");
+        const btnClose = document.getElementById("btnReportClose");
+
+        if (btnClose) {
+          btnClose.onclick = () => {
+            clearCompletedKocInput();
+            closeModal();
+          };
+        }
+
+        if (btnExport) {
+          btnExport.onclick = async () => {
+            btnExport.disabled = true;
+            btnExport.textContent = "⏳ Đang xuất...";
+            try {
+              const res = await chrome.runtime.sendMessage({
+                type: "KOCVIP_LOCAL_DB",
+                payload: { op: "listChunks", serverRunId: runId },
               });
+              const chunks = res?.data || [];
+              const kocs = [];
+              for (const c of chunks) {
+                for (const r of (c.recipients || [])) {
+                  kocs.push({
+                    handle: r.handle || "",
+                    nickName: r.nickName || "",
+                    creatorOecId: r.creatorOecId || "",
+                    status: r.status || "",
+                    reason: r.reason || "",
+                    invitationId: c.invitationId || "",
+                    groupName: c.groupName || ""
+                  });
+                }
+              }
+              if (kocs.length > 0) {
+                downloadKocsExcel(kocs, `kocvip_bao_cao_dot_moi_${runId}`);
+              } else {
+                alert("Không tìm thấy dữ liệu KOC để xuất Excel.");
+              }
+            } catch (err) {
+              alert("Lỗi xuất Excel: " + err.message);
+            } finally {
+              btnExport.disabled = false;
+              btnExport.textContent = "📊 Xuất Excel";
             }
-          }
-          if (kocs.length > 0) {
-            downloadKocsExcel(kocs, `kocvip_bao_cao_dot_moi_${runId}`);
-          } else {
-            alert("Không tìm thấy dữ liệu KOC để xuất Excel.");
-          }
-        } catch (err) {
-          alert("Lỗi xuất Excel: " + err.message);
-        } finally {
-          btnExport.disabled = false;
-          btnExport.textContent = "📊 Xuất Excel";
+          };
         }
-      };
+
+        if (btnCopy) {
+          btnCopy.onclick = async () => {
+            btnCopy.disabled = true;
+            try {
+              const res = await chrome.runtime.sendMessage({
+                type: "KOCVIP_LOCAL_DB",
+                payload: { op: "listChunks", serverRunId: runId },
+              });
+              const chunks = res?.data || [];
+              const lines = [];
+              for (const c of chunks) {
+                for (const r of (c.recipients || [])) {
+                  const h = r.handle ? (r.handle.startsWith("@") ? r.handle : `@${r.handle}`) : (r.creatorOecId || "");
+                  if (h) lines.push(h);
+                }
+              }
+              if (lines.length > 0) {
+                const text = lines.join("\n");
+                if (navigator.clipboard && window.isSecureContext) {
+                  await navigator.clipboard.writeText(text);
+                } else {
+                  const ta = document.createElement("textarea");
+                  ta.value = text;
+                  ta.style.position = "fixed";
+                  ta.style.opacity = "0";
+                  document.body.appendChild(ta);
+                  ta.focus();
+                  ta.select();
+                  document.execCommand("copy");
+                  document.body.removeChild(ta);
+                }
+                btnCopy.textContent = "✅ Đã copy!";
+                setTimeout(() => { btnCopy.textContent = "📋 Copy KOC"; }, 2000);
+              } else {
+                alert("Không tìm thấy KOC để copy.");
+              }
+            } catch (err) {
+              alert("Lỗi copy: " + err.message);
+            } finally {
+              btnCopy.disabled = false;
+            }
+          };
+        }
+      }
     }
 
-    if (btnCopy) {
-      btnCopy.onclick = async () => {
-        btnCopy.disabled = true;
-        try {
-          const res = await chrome.runtime.sendMessage({
-            type: "KOCVIP_LOCAL_DB",
-            payload: { op: "listChunks", serverRunId: runId },
-          });
-          const chunks = res?.data || [];
-          const lines = [];
-          for (const c of chunks) {
-            for (const r of (c.recipients || [])) {
-              const h = r.handle ? (r.handle.startsWith("@") ? r.handle : `@${r.handle}`) : (r.creatorOecId || "");
-              if (h) lines.push(h);
-            }
-          }
-          if (lines.length > 0) {
-            const text = lines.join("\n");
-            if (navigator.clipboard && window.isSecureContext) {
-              await navigator.clipboard.writeText(text);
-            } else {
-              const ta = document.createElement("textarea");
-              ta.value = text;
-              ta.style.position = "fixed";
-              ta.style.opacity = "0";
-              document.body.appendChild(ta);
-              ta.focus();
-              ta.select();
-              document.execCommand("copy");
-              document.body.removeChild(ta);
-            }
-            btnCopy.textContent = "✅ Đã copy!";
-            setTimeout(() => { btnCopy.textContent = "📋 Copy KOC"; }, 2000);
-          } else {
-            alert("Không tìm thấy KOC để copy.");
-          }
-        } catch (err) {
-          alert("Lỗi copy: " + err.message);
-        } finally {
-          btnCopy.disabled = false;
-        }
-      };
-    }
+    modal.hidden = false;
+    modal.removeAttribute("hidden");
+    modal.style.display = "flex";
   }
 
   // Khôi phục và hiển thị đợt mời (đang chạy hoặc đã xong) lên giao diện chính
@@ -2678,9 +2784,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       execProgressBar.style.width = `${pct}%`;
       execProgressPercent.textContent = `${pct}%`;
       const isDone = snapshot.status === "completed" || snapshot.status === "cancelled" || snapshot.status === "failed" || (total > 0 && processed >= total && processed > 0);
-      const isCancelled = snapshot.status === "cancelled";
       updateEtaDisplay(total, processed, [], isDone);
-      renderCompletionBanner(isDone, isCancelled, snapshot.sent || 0, snapshot.skipped || 0, snapshot.failed || 0, total);
 
       if (snapshot.status === "cancelled") {
         execProgressStatus.textContent = `Đã hủy bỏ (${formatNumberVN(processed)}/${formatNumberVN(total)})`;
@@ -2773,7 +2877,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         for (const c of chunks) {
           for (const r of (c.recipients || [])) {
             total += 1;
-            if (r.status === "sent") sent += 1;
+            if (r.status === "sent" || r.status === "verified_clean") sent += 1;
             else if (r.status === "skipped") {
               skipped += 1;
               const friendly = translateTikTokReason(r.reason);
@@ -2790,6 +2894,8 @@ document.addEventListener("DOMContentLoaded", async () => {
           }
         }
 
+        const isDryRunActive = Boolean(runId?.startsWith("check_") || runId?.startsWith("dry_run_") || run?.dryRunOnly);
+        if (mSentLabel) mSentLabel.textContent = isDryRunActive ? "KOC Sạch" : "Thành công";
         mSent.textContent = formatNumberVN(sent);
         mSkipped.textContent = formatNumberVN(skipped);
         mFailed.textContent = formatNumberVN(failed);
@@ -2862,8 +2968,9 @@ document.addEventListener("DOMContentLoaded", async () => {
               for (const c of chunks) {
                 for (const r of (c.recipients || [])) {
                   const kocName = r.handle ? `@${r.handle}` : (r.nickName || r.creatorOecId || "KOC");
-                  if (r.status === "sent") {
-                    lines.push({ text: `[THÀNH CÔNG] KOC ${kocName}: Đã gửi lời mời thành công`, time: startT, isError: false });
+                  if (r.status === "sent" || r.status === "verified_clean") {
+                    const isClean = r.status === "verified_clean";
+                    lines.push({ text: `[${isClean ? 'HỢP LỆ' : 'THÀNH CÔNG'}] KOC ${kocName}: ${isClean ? 'Sạch, sẵn sàng nhận lời mời' : 'Đã gửi lời mời thành công'}`, time: startT, isError: false });
                   } else if (r.status === "skipped") {
                     lines.push({ text: `[BỎ QUA] KOC ${kocName}: ${r.reason || "Bị trùng / Bỏ qua"}`, time: startT, isError: false });
                   } else if (r.status === "failed") {
@@ -2886,8 +2993,8 @@ document.addEventListener("DOMContentLoaded", async () => {
           }
         }
 
-        // Bật Báo Cáo Tổng Kết Ngắn Gọn khi đã hoàn tất 100%
-        if (isDone && total > 0 && processed >= total) {
+        // Bật Báo Cáo Tổng Kết Ngắn Gọn khi đã hoàn tất
+        if (isDone && total > 0) {
           showCompletionReportModal(runId, {
             sent,
             skipped,
@@ -2980,7 +3087,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           for (const c of chunks) {
             for (const r of c.recipients || []) {
               total += 1;
-              if (r.status === "sent") sent += 1;
+              if (r.status === "sent" || r.status === "verified_clean") sent += 1;
               else if (r.status === "skipped") {
                 skipped += 1;
                 const friendly = translateTikTokReason(r.reason);
@@ -2997,6 +3104,8 @@ document.addEventListener("DOMContentLoaded", async () => {
             }
           }
 
+          const isDryRunCheck = Boolean(serverRunId?.startsWith("check_") || serverRunId?.startsWith("dry_run_"));
+          if (mSentLabel) mSentLabel.textContent = isDryRunCheck ? "KOC Sạch" : "Thành công";
           mSent.textContent = formatNumberVN(sent);
           mSkipped.textContent = formatNumberVN(skipped);
           mFailed.textContent = formatNumberVN(failed);
@@ -3007,10 +3116,9 @@ document.addEventListener("DOMContentLoaded", async () => {
           execProgressBar.style.width = `${pct}%`;
           execProgressPercent.textContent = `${pct}%`;
           const isCancelled = status === "cancelled";
-          const isAllDone = (status === "completed" || completed === true) && (total > 0 && processed >= total);
+          const isAllDone = (status === "completed" || completed === true) || (total > 0 && processed >= total);
           const isDone = isCancelled || isAllDone;
           updateEtaDisplay(total, processed, chunks, isDone);
-          renderCompletionBanner(isDone, isCancelled, sent, skipped, failed, total);
 
           execProgressStatus.textContent = isDone ? (isCancelled ? `Đã hủy bỏ (${formatNumberVN(processed)}/${formatNumberVN(total)})` : `Đã hoàn thành đợt mời (${formatNumberVN(processed)}/${formatNumberVN(total)})`) : `Đang xử lý (${formatNumberVN(processed)}/${formatNumberVN(total)})`;
 
@@ -3061,14 +3169,27 @@ document.addEventListener("DOMContentLoaded", async () => {
               localStorage.removeItem("kocvip_last_run_id");
             } catch { }
 
-            // Chỉ tự động bỏ KOC đã chọn nếu đợt mời thực sự gửi thành công KOC
-            if (sent > 0) {
-              kocDrawerText.value = "";
-              updateKocListFromText();
-              saveSettings();
+            // Tự động cập nhật lại danh sách & badge Lịch sử mời
+            loadHistoryList();
+
+            // Ghi nhận vào hạn mức 24h (chỉ ghi nhận khi gửi thật, bỏ qua kiểm trùng)
+            const completedRunId = currentRunId || serverRunId;
+            const isDryRunCheck = Boolean(completedRunId && (completedRunId.startsWith("check_") || completedRunId.startsWith("dry_run_")));
+            if (!isDryRunCheck && completedRunId && sent > 0) {
+              getDailyQuota().then(async quota => {
+                quota.recordedRuns = quota.recordedRuns || [];
+                if (!quota.recordedRuns.includes(completedRunId)) {
+                  quota.recordedRuns.push(completedRunId);
+                  quota.sentKocCount = (quota.sentKocCount || 0) + sent;
+                  const successfulGroups = chunks.filter(c => (c.recipients || []).some(r => r.status === "sent")).length;
+                  quota.sentGroupCount = (quota.sentGroupCount || 0) + (successfulGroups || 1);
+                  await chrome.storage.local.set({ kocvip_daily_quota: quota });
+                  updateDailyLimitBadge(quota);
+                }
+              });
             }
 
-            if (!isCancelled && total > 0 && processed >= total) {
+            if (!isCancelled && (completed === true || isDone)) {
               showCompletionReportModal(currentRunId || serverRunId, {
                 sent,
                 skipped,

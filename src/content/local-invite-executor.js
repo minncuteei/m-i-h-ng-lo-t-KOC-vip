@@ -140,7 +140,7 @@
       for (const c of (allChunks || [])) {
         for (const r of (c.recipients || [])) {
           totalCount++;
-          if (r.status === "sent") sentCount++;
+          if (r.status === "sent" || r.status === "verified_clean") sentCount++;
           else if (r.status === "skipped") skippedCount++;
           else if (r.status === "failed") failedCount++;
           else if (r.status === "waiting_daily_reset") waitingCount++;
@@ -1348,9 +1348,10 @@
           const desc = info?.oldGroupName ? `Trùng nhóm "${info.oldGroupName}"` : "Đang có lời mời hiệu lực";
           return recipientStatusPatch(r, "skipped", desc);
         }
-        return r;
+        return recipientStatusPatch(r, "verified_clean", "KOC sạch (chưa vướng lời mời)");
       });
-      emitLog(`[KOCVIP] [KIỂM TRÙNG] Hoàn tất kiểm tra chunk ${chunk.chunkId}: ${conflictIds.size}/${pending.length} KOC bị trùng. Dừng trước khi tạo nhóm.`);
+      const cleanInChunk = recipients.filter(r => r.status === "verified_clean").length;
+      emitLog(`[KOCVIP] [KIỂM TRÙNG] Hoàn tất chunk ${chunk.chunkId}: ${cleanInChunk} KOC sạch, ${conflictIds.size} KOC trùng.`);
       await localDb("saveChunk", { manifest, chunk, patch: { status: "settled", recipients } });
       return { state: "settled" };
     }
@@ -1596,7 +1597,11 @@
       } catch {}
     }
 
-    // 4. Tạo nhóm lời mời (Create Invitation Group)
+    // 4. Tạo nhóm lời mời (Create Invitation Group - TUYỆT ĐỐI KHÔNG GỌI KHI KIỂM TRÙNG)
+    if (manifest.dryRunOnly) {
+      return { state: "settled" };
+    }
+
     const tenNhom = tenNhomTheoLan(chunk.groupName, chunk.soNhomDaMo || 1);
     const createBody = buildCreateBody(manifest.draft || {}, pending, tenNhom);
     emitLog(`[KOCVIP API] Đang gửi API tạo nhóm lời mời "${tenNhom}" cho ${pending.length} KOC...`);
@@ -1890,6 +1895,8 @@
     if (!manifest.region || manifest.region === "DEFAULT") {
       manifest.region = pageContext.region || "VN";
     }
+    const shopId = manifest.shopId || pageContext.shopId || "";
+    const region = manifest.region || pageContext.region || "VN";
 
     emitLog(`[KOCVIP] Bắt đầu executeRun: runId = ${manifest.serverRunId}, shopId = ${manifest.shopId || "default"}`);
 
@@ -2045,7 +2052,7 @@
         let sentCount = 0, skippedCount = 0, failedCount = 0, waitingCount = 0;
         for (const c of (chunks || [])) {
           for (const r of (c.recipients || [])) {
-            if (r.status === "sent") sentCount++;
+            if (r.status === "sent" || r.status === "verified_clean") sentCount++;
             else if (r.status === "skipped") skippedCount++;
             else if (r.status === "failed") failedCount++;
             else if (r.status === "waiting_daily_reset") waitingCount++;
@@ -2073,9 +2080,8 @@
         }
 
         if (manifest.dryRunOnly) {
-          exitReason = "Hoàn tất kiểm trùng (Chế độ kiểm tra nhanh)";
-          emitLog(`[KOCVIP] Thoát vòng lặp executeRun: ${exitReason}`);
-          break;
+          // Chế độ Kiểm trùng: KHÔNG break sớm — tiếp tục scan hết tất cả chunks
+          // (safe-delay được bỏ qua ở dưới khi dryRunOnly=true, nên sẽ chạy nhanh)
         }
 
         if (controller.cancelled) {
@@ -2110,8 +2116,8 @@
         emitLog(`[KOCVIP] Thoát vòng lặp executeRun: ${exitReason}`);
       }
 
-      // Gửi Cooperation Chat nếu có cấu hình
-      if (!controller.cancelled && manifest.draft?.shareAfterInvite) {
+      // Gửi Cooperation Chat nếu có cấu hình (bỏ qua khi chỉ kiểm trùng)
+      if (!controller.cancelled && !manifest.dryRunOnly && manifest.draft?.shareAfterInvite) {
         emitLog("[KOCVIP] Bắt đầu gửi tin nhắn trao đổi (Cooperation Chat)...");
         await sendPostInviteChatMessages(manifest, chunks);
       }

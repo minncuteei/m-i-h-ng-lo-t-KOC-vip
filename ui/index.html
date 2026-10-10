@@ -248,9 +248,7 @@
       <div class="actions-right">
         <span id="statusQuickText" class="status-quick-text"></span>
         <button type="button" id="btnConflictCheck" class="secondary-button">Kiểm trùng</button>
-        <button type="button" id="btnDryRun" class="secondary-button"
-          title="Tạo thử 1 nhóm với đúng 1 KOC ID số để cô lập lỗi trước khi chạy hàng loạt">🧪 Kiểm tra cấu hình (1
-          KOC)</button>
+
         <button type="button" id="btnSendReal" class="danger-button solid">Gửi thật</button>
       </div>
     </div>
@@ -357,7 +355,7 @@
 
       <div class="metrics-row">
         <div class="metric-box success">
-          <span class="label">Thành công</span>
+          <span class="label" id="mSentLabel">Thành công</span>
           <strong id="mSent">0</strong>
         </div>
         <div class="metric-box warning">
@@ -419,12 +417,14 @@
         <button type="button" class="modal-btn-confirm" id="customConfirmBtnOk">🚀 Bắt đầu gửi ngay</button>
       </div>
     </div>
+  </div>
+
   <!-- Modal Báo Cáo Tổng Kết Ngắn Gọn Khi Hoàn Tất -->
   <div id="completionReportModal" class="custom-modal-overlay" hidden>
     <div class="custom-modal-backdrop" id="completionReportBackdrop"></div>
     <div class="custom-modal-card" style="max-width: 520px; border-radius: 18px; border: 1px solid rgba(255,255,255,0.15); box-shadow: 0 25px 60px rgba(0,0,0,0.5);">
-      <div class="custom-modal-header" style="background: linear-gradient(135deg, rgba(16,185,129,0.15), rgba(99,102,241,0.15)); border-bottom: 1px solid rgba(255,255,255,0.08);">
-        <div class="custom-modal-icon-badge" style="background: rgba(16,185,129,0.2); border: 1px solid #10B981; font-size: 26px;">🎉</div>
+      <div class="custom-modal-header" id="reportHeader" style="background: linear-gradient(135deg, rgba(16,185,129,0.15), rgba(99,102,241,0.15)); border-bottom: 1px solid rgba(255,255,255,0.08);">
+        <div class="custom-modal-icon-badge" id="reportIconBadge" style="background: rgba(16,185,129,0.2); border: 1px solid #10B981; font-size: 26px;">🎉</div>
         <div class="custom-modal-header-text">
           <h3 id="reportTitle" style="color: #10B981; font-size: 18px; font-weight: 700;">ĐÃ HOÀN TẤT ĐỢT MỜI KOC!</h3>
           <p id="reportSubtitle" style="color: var(--text-sub); font-size: 12px;">Toàn bộ KOC trong danh sách đã được xử lý xong</p>
@@ -434,20 +434,20 @@
 
       <div class="custom-modal-body" id="completionReportBody" style="padding: 1.25rem;">
         <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 1rem;">
-          <div style="background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.3); padding: 12px; border-radius: 12px; text-align: center;">
-            <div style="font-size: 11px; color: #10B981; font-weight: 600;">✅ THÀNH CÔNG</div>
+          <div id="reportSentBox" style="background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.3); padding: 12px; border-radius: 12px; text-align: center;">
+            <div id="reportSentLabel" style="font-size: 11px; color: #10B981; font-weight: 600;">✅ THÀNH CÔNG</div>
             <div id="reportSent" style="font-size: 22px; font-weight: 800; color: #10B981; margin-top: 2px;">0</div>
           </div>
-          <div style="background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.3); padding: 12px; border-radius: 12px; text-align: center;">
-            <div style="font-size: 11px; color: #F59E0B; font-weight: 600;">⏭️ BỎ QUA / TRÙNG</div>
+          <div id="reportSkippedBox" style="background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.3); padding: 12px; border-radius: 12px; text-align: center;">
+            <div id="reportSkippedLabel" style="font-size: 11px; color: #F59E0B; font-weight: 600;">⏭️ BỎ QUA / TRÙNG</div>
             <div id="reportSkipped" style="font-size: 22px; font-weight: 800; color: #F59E0B; margin-top: 2px;">0</div>
           </div>
-          <div style="background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3); padding: 12px; border-radius: 12px; text-align: center;">
-            <div style="font-size: 11px; color: #EF4444; font-weight: 600;">❌ THẤT BẠI</div>
+          <div id="reportFailedBox" style="background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3); padding: 12px; border-radius: 12px; text-align: center;">
+            <div id="reportFailedLabel" style="font-size: 11px; color: #EF4444; font-weight: 600;">❌ THẤT BẠI</div>
             <div id="reportFailed" style="font-size: 22px; font-weight: 800; color: #EF4444; margin-top: 2px;">0</div>
           </div>
-          <div style="background: rgba(99,102,241,0.1); border: 1px solid rgba(99,102,241,0.3); padding: 12px; border-radius: 12px; text-align: center;">
-            <div style="font-size: 11px; color: #818CF8; font-weight: 600;">⏱️ THỜI GIAN CHẠY</div>
+          <div id="reportTimeBox" style="background: rgba(99,102,241,0.1); border: 1px solid rgba(99,102,241,0.3); padding: 12px; border-radius: 12px; text-align: center;">
+            <div id="reportTimeLabel" style="font-size: 11px; color: #818CF8; font-weight: 600;">⏱️ THỜI GIAN CHẠY</div>
             <div id="reportTime" style="font-size: 20px; font-weight: 800; color: #818CF8; margin-top: 2px;">00:00</div>
           </div>
         </div>
@@ -457,10 +457,10 @@
         </div>
       </div>
 
-      <div class="custom-modal-footer" style="display: flex; gap: 8px; justify-content: flex-end; padding: 1rem 1.25rem; background: rgba(0,0,0,0.2); border-top: 1px solid rgba(255,255,255,0.08);">
+      <div class="custom-modal-footer" id="completionReportFooter" style="display: flex; gap: 8px; justify-content: flex-end; padding: 1rem 1.25rem; background: rgba(0,0,0,0.2); border-top: 1px solid rgba(255,255,255,0.08);">
         <button type="button" id="btnReportExportExcel" class="secondary-button-sm" style="padding: 6px 14px; font-size: 12px; background: rgba(16,185,129,0.15); color: #10B981; border: 1px solid #10B981;">📊 Xuất Excel</button>
         <button type="button" id="btnReportCopyKoc" class="secondary-button-sm" style="padding: 6px 14px; font-size: 12px;">📋 Copy KOC</button>
-        <button type="button" id="btnReportClose" class="primary-button-sm" style="padding: 6px 16px; font-size: 12px; font-weight: 600;">✕ Đóng & Tạo đợt mới</button>
+        <button type="button" id="btnReportClose" class="primary-button-sm" style="padding: 7px 20px; font-size: 13px; font-weight: 700; background: linear-gradient(135deg, #10B981, #059669); color: #fff; border: none; border-radius: 8px; cursor: pointer;">✓ Xong</button>
       </div>
     </div>
   </div>
