@@ -22,19 +22,44 @@
     ["/api/v1/affiliate/backend/category/get", "GET"],
     ["/api/v1/affiliate/product_selection/list", "POST"],
     ["/api/v1/product/local/products/list", "GET"],
+    ["/api/v1/oec/affiliate/seller/product/list", "POST"],
+    ["/api/v1/affiliate/sample/list", "POST"],
+    ["/api/v1/affiliate/sample/group/list", "POST"],
+    ["/api/v1/affiliate/sample/tab/list", "GET"],
+    ["/api/v1/affiliate/sample/apply/list", "GET|POST"],
+    ["/api/v1/affiliate/sample/review/save", "POST"],
+    ["/api/v1/oec/affiliate/seller/creator/import_check", "POST"],
     ["/api/v1/oec/affiliate/crm/creator/import_check", "POST"],
+    ["/api/v1/oec/affiliate/creator/marketplace/search", "POST"],
+    ["/api/v1/affiliate/creator/list", "POST"],
+    ["/api/v1/affiliate/creator/search", "POST"],
     ["/api/v1/oec/affiliate/seller/invitation_group/create", "POST"],
     ["/api/v1/oec/affiliate/seller/invitation_group/creators_add", "POST"],
+    ["/api/v1/oec/affiliate/seller/invitation_group/creators/add", "POST"],
     ["/api/v1/oec/affiliate/seller/invitation_group/conflict_check", "POST"],
     ["/api/v1/oec/affiliate/seller/invitation_group/conflict_check/resolve", "POST"],
     ["/api/v1/oec/affiliate/seller/invitation_group/sensitive_text_check", "POST"],
     ["/api/v1/oec/affiliate/seller/invitation_group/invitation/limit", "GET"],
     ["/api/v1/oec/affiliate/seller/invitation_group/rate_limit_info", "POST"],
     ["/api/v1/oec/affiliate/seller/invitation_group/search", "POST"],
+    ["/api/v1/oec/affiliate/seller/invitation_group/search/creator", "POST"],
+    ["/api/v1/oec/affiliate/seller/invitation_group/count", "POST"],
+    ["/api/v1/oec/affiliate/seller/invitation_group/detail", "POST"],
+    ["/api/v1/oec/affiliate/seller/invitation_group/update", "POST"],
+    ["/api/v1/oec/affiliate/seller/invitation_group/general/config", "GET"],
     ["/api/v1/oec/affiliate/seller/invitation_group/terminate", "POST"],
     ["/api/v1/oec/affiliate/seller/invitation_group/product_creator_relation", "POST"],
+    ["/api/v1/oec/affiliate/seller/invitation_group/creator_promotion_detail", "POST"],
     ["/api/v1/affiliate/notification/im/entrance_check", "POST"],
-    ["/api/v1/oec/affiliate/seller/im/template/message", "POST"]
+    ["/api/v1/oec/affiliate/seller/im/template/message", "POST"],
+    ["/api/v1/oec/affiliate/seller/im/chat_list", "POST"],
+    // TAP / TSP Agency Collabs Endpoints
+    ["/api/v1/affiliate/campaign/products/list", "GET"],
+    ["/api/v1/affiliate/campaign/detail/get", "GET"],
+    ["/api/v1/affiliate/campaign/contact_info/get", "GET"],
+    ["/api/v1/affiliate/campaign/register", "POST"],
+    ["/api/v1/affiliate/campaign/search", "GET"],
+    ["/api/v1/affiliate/campaign/registered_products/get", "GET"]
   ]);
 
   function cookieValue(name) {
@@ -165,7 +190,7 @@
     }
 
     const abortCtrl = new AbortController();
-    const abortTimer = setTimeout(() => abortCtrl.abort(), 20000);
+    const abortTimer = setTimeout(() => abortCtrl.abort(), 60000);
 
     let response;
     try {
@@ -181,7 +206,7 @@
       });
     } catch (err) {
       if (err.name === "AbortError") {
-        throw new Error("TikTok API không phản hồi sau 20s (mạng chậm hoặc bị TikTok giới hạn tần suất tạm thời)");
+        throw new Error("TikTok API không phản hồi sau 60s (mạng chậm hoặc bị TikTok giới hạn tần suất tạm thời)");
       }
       throw err;
     } finally {
@@ -364,7 +389,27 @@
         });
         return Array.isArray(failed) && failed.length === 0;
       };
-      const cardSent = invitationCard ? await sendMulti(invitationCard) : false;
+
+      // TẦNG 1: Gửi thẻ Native widget targetPlan trước
+      let cardSent = false;
+      if (invitationCard) {
+        cardSent = await sendMulti(invitationCard);
+        if (!cardSent) {
+          // Thẻ lỗi -> DỪNG NGAY, KHÔNG GỬI TIN TEXT RỜI RẠC
+          return {
+            sent: false,
+            cardSent: false,
+            textSent: false,
+            status: "failed",
+            creatorId,
+            clientMessageId,
+            renderedMessage: content,
+            message: "Gửi thẻ lời mời (targetPlan) thất bại; đã dừng gửi tin nhắn text đi kèm",
+          };
+        }
+      }
+
+      // TẦNG 2: Chỉ khi thẻ thành công (hoặc không có thẻ), mới gửi tin nhắn text đi kèm
       const textSent = await sendMulti(textMessage);
       const sent = textSent && (!invitationCard || cardSent);
       return {
@@ -375,7 +420,7 @@
         creatorId,
         clientMessageId,
         renderedMessage: content,
-        message: sent ? "" : "TikTok không tạo được hội thoại hoặc từ chối gửi tin",
+        message: sent ? "" : "Gửi tin nhắn text thất bại sau khi đã gửi thẻ",
       };
     }
 
@@ -393,6 +438,7 @@
     );
     if (!conversationId) throw new Error("TikTok không tạo được hội thoại với KOC");
 
+    // TẦNG 1: Gửi thẻ lời mời trước (nhánh sendMessage)
     let cardSent = false;
     if (invitationCard) {
       cardSent = await sdk.sendMessage(conversationId, {
@@ -400,7 +446,24 @@
         content: invitationCard.content,
         ext: invitationCard.ext,
       }, false);
+
+      if (!cardSent) {
+        // Thẻ lỗi -> DỪNG NGAY, KHÔNG GỬI TIN TEXT
+        return {
+          sent: false,
+          cardSent: false,
+          textSent: false,
+          status: "failed",
+          creatorId,
+          conversationId,
+          clientMessageId,
+          renderedMessage: content,
+          message: "Gửi thẻ lời mời (targetPlan) thất bại; đã dừng gửi tin nhắn text đi kèm",
+        };
+      }
     }
+
+    // TẦNG 2: Chỉ gửi text khi thẻ đã gửi thành công
     const textSent = await sdk.sendMessage(conversationId, {
       clientId: clientMessageId,
       content,
@@ -416,6 +479,7 @@
       conversationId,
       clientMessageId,
       renderedMessage: content,
+      message: textSent === true ? "" : "Gửi tin nhắn text thất bại",
     };
   }
 

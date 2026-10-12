@@ -44,7 +44,8 @@
         "https://affiliate.tiktokglobalshop.com/*",
         "https://affiliate.tiktokshopglobalselling.com/*",
         "https://seller-vn.tiktok.com/*",
-        "https://seller.tiktok.com/*"
+        "https://seller.tiktok.com/*",
+        "https://seller-us.tiktok.com/*"
       ]
     }
   ],
@@ -68,7 +69,8 @@
         "https://affiliate.tiktokglobalshop.com/*",
         "https://affiliate.tiktokshopglobalselling.com/*",
         "https://seller-vn.tiktok.com/*",
-        "https://seller.tiktok.com/*"
+        "https://seller.tiktok.com/*",
+        "https://seller-us.tiktok.com/*"
       ],
       "run_at": "document_start"
     },
@@ -82,7 +84,8 @@
         "https://affiliate.tiktokglobalshop.com/*",
         "https://affiliate.tiktokshopglobalselling.com/*",
         "https://seller-vn.tiktok.com/*",
-        "https://seller.tiktok.com/*"
+        "https://seller.tiktok.com/*",
+        "https://seller-us.tiktok.com/*"
       ],
       "all_frames": false,
       "run_at": "document_start"
@@ -97,7 +100,8 @@
         "https://affiliate.tiktokglobalshop.com/*",
         "https://affiliate.tiktokshopglobalselling.com/*",
         "https://seller-vn.tiktok.com/*",
-        "https://seller.tiktok.com/*"
+        "https://seller.tiktok.com/*",
+        "https://seller-us.tiktok.com/*"
       ],
       "run_at": "document_end"
     }

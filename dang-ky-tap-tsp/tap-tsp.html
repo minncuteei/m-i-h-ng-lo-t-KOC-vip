@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Đăng ký hàng loạt TAP / TSP - KOC VIP</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="tap-tsp.css">
+</head>
+
+<body>
+  <div class="modal-window" id="tapDialog">
+    <!-- Header -->
+    <div class="dialog-heading">
+      <div class="heading-title">
+        <h2>🤝 Đăng ký hàng loạt chiến dịch TAP / TSP</h2>
+        <p id="tapHeaderHint">Phân bổ sản phẩm kho & tự động gửi yêu cầu đăng ký tới hàng loạt đối tác Agency / MCN TikTok Shop.</p>
+      </div>
+      <div class="heading-actions">
+        <button class="primary-button-sm nav-switch-btn" type="button" id="btnBackToInvite" title="Quay lại bảng Mời KOC VIP">
+          <span>📨 Quay lại Mời KOC</span>
+        </button>
+        <button class="icon-button" type="button" id="btnMaximize" title="Phóng to toàn màn hình">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="2" width="12" height="12" rx="2"></rect>
+          </svg>
+        </button>
+        <button class="icon-button" type="button" id="btnMinimize" title="Thu nhỏ popup">−</button>
+        <button class="icon-button" type="button" id="btnClose" title="Đóng">×</button>
+      </div>
+    </div>
+
+    <!-- Speed Bar / Top Controls -->
+    <div class="invite-speed-bar tap-speed-bar">
+      <button type="button" id="btnChipSelectedProducts" class="chip-btn" title="Xem sản phẩm đã chọn">
+        <span>📦 Đã chọn</span> <strong id="chipProdCount">0 SP ▾</strong>
+      </button>
+      <button type="button" id="btnChipLoadedTaps" class="chip-btn" title="Danh sách TAP/TSP đã nạp">
+        <span>🏢 Đã nạp</span> <strong id="chipTapCount">0 TAP ▾</strong>
+      </button>
+      <button type="button" id="btnOpenExcelModal" class="chip-btn" title="Nạp nhanh từ file Excel đối tác">
+        📁 Nạp File Excel
+      </button>
+      <button type="button" id="btnOpenHistory" class="chip-btn" title="Xem lịch sử các đợt đăng ký TAP/TSP">
+        📜 Lịch sử đăng ký (<span id="historyCountBadge">0</span>)
+      </button>
+      <div id="tabStatusBadge" class="status-badge connected" title="Trạng thái Shop TikTok">
+        <span class="dot"></span>
+        <span class="text" id="shopStatusText">TikTok Shop: Đang nhận diện...</span>
+        <button type="button" id="btnSyncShopManual" title="Bấm để đồng bộ lại" class="sync-shop-btn">🔄</button>
+      </div>
+      <span class="daily-limit-badge" id="tapLimitBadge">Chế độ: Đăng ký hàng loạt TAP/TSP</span>
+    </div>
+
+    <!-- Main 3-Column Grid (Sử dụng chuẩn layout của invite-grid) -->
+    <div class="invite-grid">
+      <!-- CỘT 1: CẤU HÌNH GỬI HÀNG LOẠT -->
+      <section class="invite-card">
+        <h3>1. Cấu hình gửi hàng loạt</h3>
+
+        <label>
+          <span>Tên đợt đăng ký (Quản lý nội bộ)</span>
+          <input type="text" id="inputCampaignBatchName" placeholder="VD: Đợt 1 - Rải TAP Nước Hoa Nam" maxlength="50">
+        </label>
+
+        <!-- Hoa hồng chiến dịch (Chia đều 2 cột với dialog-grid) -->
+        <div class="dialog-grid">
+          <label>
+            <span>Tổng hoa hồng (%) <b class="req">*</b></span>
+            <input type="number" id="inputTotalCommission" value="14" min="1" max="80" step="0.5">
+          </label>
+          <label>
+            <span>Hoa hồng Ads (%) <b class="req">*</b></span>
+            <input type="number" id="inputAdsCommission" value="5" min="0" max="80" step="0.5">
+          </label>
+        </div>
+
+        <!-- Bộ lọc an toàn chống lỗ (Dùng chuẩn group-seq-box) -->
+        <div class="group-seq-box">
+          <label class="checkbox-row" style="margin-bottom: 0;">
+            <input type="checkbox" id="chkSkipHighCommission" checked>
+            <span>Bỏ qua nếu TAP đòi hỏi hoa hồng &gt;</span>
+            <input type="number" id="inputMaxAllowedCommission" value="15" min="5" max="80" style="width: 50px; height: 26px; padding: 2px 6px; font-weight: 700; margin: 0 4px;">
+            <span>%</span>
+          </label>
+          <small style="color: var(--text-muted); font-size: 11px; display: block; margin-top: 4px;">🛡️ Tránh bị set mức hoa hồng quá cao làm lỗ vốn (vd: TAP đòi &ge; 50%).</small>
+        </div>
+
+        <!-- Phân bổ hàng mẫu tài trợ (Dùng chuẩn group-seq-box đồng bộ) -->
+        <div class="group-seq-box">
+          <label class="checkbox-row" style="margin-bottom: 0;">
+            <input type="checkbox" id="chkEnableSample" checked>
+            <span style="font-weight: 600;">🎁 Phân bổ hàng mẫu tài trợ cho Agency</span>
+          </label>
+          <div id="sampleQuotaGroup" style="margin-top: 6px;">
+            <label style="margin-bottom: 4px;">
+              <span>Số lượng mẫu cấp cho mỗi TAP <b class="req">*</b></span>
+              <input type="number" id="inputSampleQuota" value="20" min="1" max="500">
+            </label>
+            <div style="font-size: 11.5px; color: var(--text-muted); display: flex; gap: 8px; margin-top: 4px;">
+              <span>Cần: <strong id="totalSampleEstimated" style="color: var(--brand);">0</strong> mẫu</span>
+              <span>•</span>
+              <span>Kho hiện có: <strong id="selectedProductStockDisplay" style="color: var(--success);">0</strong></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Thông tin liên hệ (Dùng dialog-grid 2 cột chuẩn form) -->
+        <div class="dialog-grid">
+          <label>
+            <span>Số điện thoại / Zalo <b class="req">*</b></span>
+            <input type="text" id="inputPhone" value="0943102588" placeholder="0943102588">
+          </label>
+          <label>
+            <span>Email / WhatsApp (Tùy chọn)</span>
+            <input type="text" id="inputEmail" value="nhatminh.ecommerce@gmail.com" placeholder="nhatminh.ecommerce@gmail.com">
+          </label>
+        </div>
+
+        <!-- Độ trễ an toàn -->
+        <label>
+          <span>Độ trễ an toàn giữa các lượt gửi</span>
+          <select id="selectSafeDelay">
+            <option value="1500_2500">Nhanh (~1.5s - 2.5s / TAP)</option>
+            <option value="2000_3500" selected>Chuẩn (~2.0s - 3.5s / TAP) — Khuyên dùng</option>
+            <option value="3500_5000">Chậm &amp; Siêu an toàn (~3.5s - 5.0s / TAP)</option>
+          </select>
+        </label>
+      </section>
+
+      <!-- CỘT 2: CHỌN SẢN PHẨM TRONG KHO SHOP (CHUẨN 100% NHƯ INDEX.HTML) -->
+      <section class="invite-card invite-product-card">
+        <div class="product-card-header">
+          <h3>2. Chọn sản phẩm</h3>
+          <div style="display: flex; gap: 6px; align-items: center;">
+            <button type="button" id="btnScanProducts" class="primary-button-sm">
+              🔄 Quét từ Shop
+            </button>
+          </div>
+        </div>
+
+        <div class="product-search-row">
+          <input type="search" id="inputProductSearch" placeholder="🔍 Tìm theo tên, Product ID hoặc SKU...">
+        </div>
+
+        <div class="product-filter-bar">
+          <label class="select-all-box-label" id="lblSelectAllWrapper"
+            title="Ấn lần 1 chọn full (tối đa 100 SP), ấn lần 2 bỏ full">
+            <input type="checkbox" id="chkSelectAllProducts" class="square-chk">
+            <span id="lblSelectAllText">Chọn full (0)</span>
+          </label>
+          <div class="product-filter-dropdowns">
+            <select id="selectProductSort" title="Sắp xếp sản phẩm">
+              <option value="sales:desc" selected>🔥 Bán nhiều nhất</option>
+              <option value="revenue:desc">💰 Doanh thu cao (GMV)</option>
+              <option value="stock:desc">📦 Tồn kho nhiều</option>
+              <option value="title:asc">🔤 Tên A-Z</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="manual-product-row">
+          <input type="text" id="inputManualPid" placeholder="Dán Product ID thủ công (vd: 1732626228898006171)">
+          <button type="button" id="btnAddManualPid" class="secondary-button-sm">Thêm SP</button>
+        </div>
+
+        <div id="productSummaryBar" class="product-summary-text">
+          <span id="productSummaryText">Đang tải sản phẩm...</span>
+        </div>
+
+        <!-- Danh sách thẻ sản phẩm cuộn được -->
+        <div class="product-list-scroll product-list-container" id="productListContainer">
+          <div class="product-loading-state">
+            <span class="spinner"></span>
+            <span>Đang lấy dữ liệu sản phẩm từ TikTok Shop...</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- CỘT 3: TÁCH RIÊNG 2 KHUNG CARD ĐỒNG BỘ CHUẨN NHƯ INDEX.HTML -->
+      <div class="invite-card-col">
+        <!-- 3. Danh sách TAP / TSP mục tiêu -->
+        <section class="invite-card">
+          <div class="card-header-row">
+            <h3>3. Danh sách TAP / TSP mục tiêu</h3>
+            <div class="tap-source-tabs">
+              <button type="button" class="tab-btn active" id="tabBtnManualIds">📋 Dán ID</button>
+              <button type="button" class="tab-btn" id="tabBtnExcel">📁 File Excel</button>
+            </div>
+          </div>
+
+          <!-- Tab 1: Dán ID thủ công -->
+          <div class="tap-source-content" id="tabContentManual">
+            <label style="margin-bottom: 4px;">
+              <span>Dán danh sách Campaign ID (mỗi dòng 1 ID):</span>
+              <textarea id="textareaCampaignIds" class="form-textarea-ids" rows="4"
+                placeholder="7645208753872242433&#10;7642198421039482910&#10;7639102948201948201"></textarea>
+            </label>
+            <div class="id-parse-status" id="idParseStatus">Đã nhận diện: <strong>0</strong> Campaign ID hợp lệ</div>
+          </div>
+
+          <!-- Tab 2: Nạp từ File Excel -->
+          <div class="tap-source-content" id="tabContentExcel" hidden>
+            <div class="excel-upload-zone" id="excelDropZone">
+              <input type="file" id="excelFileInput" accept=".xlsx, .xls, .csv" hidden>
+              <div class="upload-icon">📊</div>
+              <div class="upload-title">Kéo thả file Excel đối tác vào đây</div>
+              <div class="upload-sub">Hỗ trợ file <code>partner mcm tsp tap tiktok.xlsx</code></div>
+              <button type="button" class="secondary-button-sm" id="btnTriggerExcelUpload">Chọn file từ máy</button>
+            </div>
+            <div class="excel-filter-row" id="excelFilterRow" hidden>
+              <span class="excel-loaded-badge" id="excelLoadedCountBadge">Đã đọc: 0 TAP</span>
+              <button type="button" class="btn-text-sm" id="btnFilterSafeCommission">Chỉ giữ TAP yêu cầu HH &le; 15%</button>
+            </div>
+          </div>
+
+          <!-- Bảng xem trước danh sách TAP đã nạp -->
+          <div class="loaded-tap-preview-header">
+            <span>Danh sách TAP sẵn sàng (<strong id="totalTapsReadyCount">0</strong>):</span>
+            <button type="button" class="btn-text-sm" id="btnClearAllTaps">Xóa danh sách</button>
+          </div>
+          <div class="loaded-tap-table-container" id="loadedTapTableContainer">
+            <div class="tap-empty-state" id="tapEmptyState">
+              Chưa có Campaign ID nào. Hãy dán ID hoặc nạp file Excel ở trên.
+            </div>
+            <table class="tap-preview-table" id="tapPreviewTable" hidden>
+              <thead>
+                <tr>
+                  <th style="width: 32px;">#</th>
+                  <th>Tên Agency &amp; Chiến dịch</th>
+                  <th style="width: 80px;">Yêu cầu HH</th>
+                  <th style="width: 75px;">Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody id="tapPreviewTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 4. Xem trước đợt gửi (Preview) -->
+        <section class="invite-card">
+          <h3>4. Xem trước đợt gửi (Preview)</h3>
+          <div class="invite-preview">
+            <div class="preview-item">
+              <span class="p-label">Sản phẩm đăng ký:</span>
+              <strong class="p-value" id="previewSelectedProductName">Chưa chọn sản phẩm nào</strong>
+            </div>
+            <div class="preview-item">
+              <span class="p-label">Tổng số đối tác:</span>
+              <strong class="p-value" id="previewTotalTapsCount">0 Agency / TAP</strong>
+            </div>
+            <div class="preview-item">
+              <span class="p-label">Mức hoa hồng:</span>
+              <span class="p-value" id="previewCommissionRate">14% (Ads: 5%)</span>
+            </div>
+            <div class="preview-item">
+              <span class="p-label">Hàng mẫu cấp:</span>
+              <span class="p-value" id="previewSampleQuota">20 mẫu / TAP</span>
+            </div>
+            <div class="preview-item">
+              <span class="p-label">Thời gian ước tính:</span>
+              <span class="p-value" id="previewEstimatedDuration">~0 phút</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Footer Bar (Chuẩn 100% dialog-actions của hệ thống gốc) -->
+    <div class="dialog-actions">
+      <div class="actions-left">
+        <button type="button" id="btnCancel" class="secondary-button ghost">✕ Đóng</button>
+        <button type="button" id="btnFooterHistory" class="secondary-button">📜 Lịch sử</button>
+      </div>
+      <div class="actions-right">
+        <span id="footerStatusText" class="status-quick-text">🟢 Sẵn sàng cấu hình đợt đăng ký</span>
+        <button type="button" id="btnValidateConfig" class="secondary-button">🔍 Kiểm tra hợp lệ</button>
+        <button type="button" id="btnStartBulkRegister" class="danger-button solid">🚀 BẮT ĐẦU ĐĂNG KÝ HÀNG LOẠT</button>
+      </div>
+    </div>
+
+    <!-- OVERLAY TIẾN TRÌNH CHẠY HÀNG LOẠT -->
+    <div class="tap-progress-overlay" id="tapProgressOverlay" hidden>
+      <div class="tap-progress-modal">
+        <div class="progress-modal-header">
+          <div class="progress-header-title">
+            <h3>⚡ Tiến Trình Đăng Ký TAP / TSP Hàng Loạt</h3>
+            <p id="progressSubtitle">Đang thực thi các yêu cầu gửi tới TikTok Shop Affiliate API...</p>
+          </div>
+          <div class="progress-header-controls">
+            <button type="button" class="secondary-button-sm" id="btnPauseResumeRun">⏸ Tạm dừng</button>
+            <button type="button" class="btn-stop-danger" id="btnStopRun">⏹ Dừng lại</button>
+            <button type="button" class="secondary-button-sm" id="btnCloseProgressHeader" title="Đóng bảng tiến trình">✕</button>
+          </div>
+        </div>
+
+        <div class="progress-stats-row">
+          <div class="stat-card">
+            <span class="stat-num" id="statCompleted">0</span>
+            <span class="stat-label">Tổng đã xử lý</span>
+          </div>
+          <div class="stat-card stat-success">
+            <span class="stat-num" id="statSuccess">0</span>
+            <span class="stat-label">Thành công</span>
+          </div>
+          <div class="stat-card stat-warning">
+            <span class="stat-num" id="statSkipped">0</span>
+            <span class="stat-label">Bỏ qua (HH cao/Trùng)</span>
+          </div>
+          <div class="stat-card stat-danger">
+            <span class="stat-num" id="statFailed">0</span>
+            <span class="stat-label">Thất bại / Lỗi</span>
+          </div>
+        </div>
+
+        <div class="progress-bar-container">
+          <div class="progress-bar-fill" id="progressBarFill" style="width: 0%;"></div>
+        </div>
+        <div class="progress-bar-info">
+          <span id="progressBarText">0% (0/0)</span>
+          <span id="progressBarETA">Ước tính còn lại: --</span>
+        </div>
+
+        <div class="live-log-container" id="liveLogContainer"></div>
+
+        <div class="progress-modal-footer">
+          <button type="button" class="secondary-button" id="btnExportExcelReport">📥 Xuất Báo Cáo Excel</button>
+          <button type="button" class="primary-button" id="btnCloseProgressModal" disabled>Hoàn tất &amp; Đóng</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="xlsx.full.min.js"></script>
+  <script src="tap-tsp.js"></script>
+</body>
+
+</html>

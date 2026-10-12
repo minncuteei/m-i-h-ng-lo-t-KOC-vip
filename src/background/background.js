@@ -49,7 +49,7 @@ async function resolveTikTokTabId(sender) {
   return tab?.id || null;
 }
 
-async function sendToMainFrame(tabId, message, timeoutMs = 60000) {
+async function sendToMainFrame(tabId, message, timeoutMs = 12000) {
   await ensureScriptsInTab(tabId);
   return new Promise((resolve, reject) => {
     let done = false;
@@ -375,14 +375,27 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           shopRegion = u.searchParams.get("shop_region") || u.searchParams.get("region") || "VN";
         } catch {}
         let shopName = "";
-        try {
-          const domRes = await chrome.tabs.sendMessage(tab.id, { type: "KOCVIP_GET_DOM_SHOP_NAME" }).catch(() => null);
-          if (domRes?.shopName) {
-            shopName = sanitizeShopName(domRes.shopName);
-            await chrome.storage.local.set({ kocvip_shop_name: shopName });
+        if (shopId) {
+          const saved = await chrome.storage.local.get([`kocvip_shop_name_${shopId}`, "kocvip_shop_name"]);
+          if (saved?.[`kocvip_shop_name_${shopId}`]) {
+            shopName = sanitizeShopName(saved[`kocvip_shop_name_${shopId}`]);
+          } else if (saved?.kocvip_shop_name && saved.kocvip_shop_name !== "Sốp") {
+            shopName = sanitizeShopName(saved.kocvip_shop_name);
           }
-        } catch {}
+        }
 
+        // Chỉ hỏi DOM khi chưa có trong cache
+        if (!shopName) {
+          try {
+            const domRes = await chrome.tabs.sendMessage(tab.id, { type: "KOCVIP_GET_DOM_SHOP_NAME" }).catch(() => null);
+            if (domRes?.shopName) {
+              shopName = sanitizeShopName(domRes.shopName);
+              const toSave = { kocvip_shop_name: shopName };
+              if (shopId) toSave[`kocvip_shop_name_${shopId}`] = shopName;
+              await chrome.storage.local.set(toSave);
+            }
+          } catch {}
+        }
         if (!shopName) {
           const saved = await chrome.storage.local.get(["kocvip_shop_name"]);
           shopName = sanitizeShopName(saved?.kocvip_shop_name || "Sốp");
@@ -391,6 +404,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sendResponse({ success: true, data: { id: tab.id, url: tab.url, title: tab.title, shopId, shopRegion, shopName } });
       })
       .catch(err => sendResponse({ success: false, error: String(err?.message || err) }));
+    return true;
+  }
+
+  // 2.1. Lấy Tab ID hiện tại của người gọi
+  if (type === "KOCVIP_GET_CURRENT_TAB_ID") {
+    sendResponse({ success: true, tabId: _sender?.tab?.id || null });
+    return true;
+  }
+
+  // 2.2. Focus/Kích hoạt Tab đang chạy
+  if (type === "KOCVIP_FOCUS_TAB") {
+    const targetId = Number(payload?.tabId);
+    if (targetId) {
+      chrome.tabs.get(targetId, (tab) => {
+        if (tab) {
+          chrome.tabs.update(targetId, { active: true });
+          if (tab.windowId) {
+            chrome.windows.update(tab.windowId, { focused: true });
+          }
+        }
+      });
+    }
+    sendResponse({ success: true });
     return true;
   }
 
@@ -412,6 +448,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sendResponse({ success: false, maxSeq: 0, error: String(err?.message || err) });
       }
     })();
+    return true;
+  }
+
+  // 2.9 Gọi TikTok Affiliate API trực tiếp qua MainFrame TikTok (Dùng cho TAP/TSP, v.v.)
+  if (type === "KOCVIP_CALL_TIKTOK_API") {
+    (async () => {
+      const targetTabId = await resolveTikTokTabId(_sender);
+      if (!targetTabId) {
+        throw new Error("Chưa mở tab TikTok Shop Affiliate (affiliate.tiktok.com). Hãy mở tab TikTok và đăng nhập.");
+      }
+      const res = await sendToMainFrame(targetTabId, {
+        type: "KOCVIP_CALL_TIKTOK_API",
+        payload
+      });
+      return res?.result || res;
+    })().then(sendResponse).catch(err => sendResponse({ success: false, error: err.message }));
     return true;
   }
 
@@ -487,7 +539,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       let totalExpected = 0;
       let hasMore = true;
       let detectedShopName = "";
-      const maxPages = keyword ? 5 : 20; // Hỗ trợ quét toàn bộ shop lớn lên tới 20 trang (1.000 sản phẩm)
+      const maxPages = keyword ? 3 : 5; // Tối ưu quét nhanh 5 trang đầu (250 sản phẩm) để nạp tức thì trong 2-3s
 
       while (hasMore && currentPage <= maxPages) {
         const res = await sendToMainFrame(targetTabId, {
@@ -624,14 +676,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           (p.product_status === undefined && stock > 0)
         );
 
-        const commissionRate = Number(
-          p.commission_rate ??
-          p.target_commission ??
-          10
-        );
+        let rawComm = p.open_plan_commission_rate ?? p.commission_rate ?? p.target_commission;
+        if (rawComm != null && rawComm > 100) rawComm = rawComm / 100;
+        const commissionRate = Number(rawComm || 10);
 
-        const skuList = Array.isArray(p.skus) ? p.skus : Array.isArray(p.skuList) ? p.skuList : Array.isArray(p.sku_list) ? p.sku_list : [];
-        const skus = skuList.map(s => typeof s === "string" ? s : (s.sellerSku || s.seller_sku || s.skuId || s.sku_id || "")).filter(Boolean);
+        let rawAdsComm = p.open_plan_ads_commission_rate ?? p.target_ads_commission ?? p.ads_commission;
+        if (rawAdsComm != null && rawAdsComm > 100) rawAdsComm = rawAdsComm / 100;
+        const adsCommissionRate = Number(rawAdsComm || 3);
+
+        const skuList = Array.isArray(p.skus) ? p.skus : Array.isArray(p.skuList) ? p.skuList : Array.isArray(p.sku_list) ? p.sku_list : Array.isArray(p.product_sku_list) ? p.product_sku_list : [];
+        const skus = skuList.map(s => typeof s === "string" ? s : (s.sellerSku || s.seller_sku || s.skuId || s.sku_id || s.outer_sku_id || s.sku_code || s.ext_sku_id || "")).filter(Boolean);
+        if (!skus.length && (p.seller_sku || p.outer_product_id || p.external_product_id)) {
+          skus.push(String(p.seller_sku || p.outer_product_id || p.external_product_id).trim());
+        }
 
         const imageUrl = (
           p.image?.url_list?.[0] ||
@@ -656,6 +713,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           gmv28d,
           isOnline,
           commissionRate,
+          adsCommissionRate,
           skus,
         };
       }).filter(p => {
@@ -770,6 +828,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }).catch(() => {});
       }
 
+      const runId = payload.manifest?.serverRunId;
+      const title = payload.manifest?.draft?.title || "KOC VIP";
+      const total = payload.manifest?.totalKocs || 0;
+      try {
+        await chrome.storage.local.set({
+          kocvip_active_run_id: runId,
+          kocvip_active_tab_id: targetTabId,
+          kocvip_active_tab_title: title,
+          kocvip_active_total: total,
+          kocvip_run_start_time: Date.now(),
+        });
+      } catch {}
+
       const res = await sendToMainFrame(targetTabId, {
         type: "KOCVIP_LOCAL_INVITE_START",
         payload: { manifest: payload.manifest },
@@ -781,11 +852,47 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  // 4b. Quét trùng độc lập siêu tốc
+  if (type === "KOCVIP_QUET_TRUNG_DOC_LAP") {
+    (async () => {
+      const shopId = payload.shopId || "";
+      const region = payload.region || "VN";
+      const targetTabId = await resolveAffiliateTabId(_sender, shopId, region);
+      if (!targetTabId) throw new Error("Không thể kết nối tab TikTok Affiliate. Hãy mở tab https://affiliate.tiktok.com và đăng nhập shop.");
+      return sendToMainFrame(targetTabId, {
+        type: "KOCVIP_QUET_TRUNG_DOC_LAP",
+        payload,
+      });
+    })()
+      .then(data => sendResponse({ success: true, data }))
+      .catch(err => sendResponse({ success: false, error: String(err?.message || err) }));
+    return true;
+  }
+
+  if (type === "KOCVIP_QUET_TRUNG_CANCEL") {
+    (async () => {
+      const targetTabId = await resolveAffiliateTabId(_sender, "", "VN");
+      if (targetTabId) {
+        return sendToMainFrame(targetTabId, { type: "KOCVIP_QUET_TRUNG_CANCEL" });
+      }
+    })()
+      .then(() => sendResponse({ success: true }))
+      .catch(() => sendResponse({ success: true }));
+    return true;
+  }
+
   // 5. Điều khiển tạm dừng / tiếp tục / hủy đợt mời
   if (type === "KOCVIP_INVITE_CONTROL") {
     if (payload?.action === "stop") {
       try {
-        chrome.storage.local.remove(["kocvip_active_run_id", "kocvip_last_run_id", "kocvip_run_start_time"]);
+        chrome.storage.local.remove([
+          "kocvip_active_run_id",
+          "kocvip_last_run_id",
+          "kocvip_run_start_time",
+          "kocvip_active_tab_id",
+          "kocvip_active_tab_title",
+          "kocvip_active_total"
+        ]);
       } catch {}
     }
     (async () => {
@@ -819,6 +926,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     })()
       .then(data => sendResponse({ success: true, data }))
       .catch(() => sendResponse({ success: true, data: { stopped: true } }));
+    return true;
+  }
+
+  // 10. Chuyển tiếp gọi API TikTok trực tiếp cho các Module Dashboard (Client-side)
+  if (type === "KOCVIP_PROXY_TIKTOK_API") {
+    (async () => {
+      const targetTabId = await resolveTikTokTabId(_sender);
+      if (!targetTabId) throw new Error("Chưa mở tab TikTok Shop Affiliate.");
+      const res = await sendToMainFrame(targetTabId, {
+        type: "KOCVIP_EXECUTE_PAGE",
+        payload: payload,
+      });
+      return res?.data || res;
+    })()
+      .then(data => sendResponse({ success: true, data }))
+      .catch(err => sendResponse({ success: false, error: err.message }));
     return true;
   }
 });

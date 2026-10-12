@@ -40,11 +40,32 @@
         title="Xem lịch sử các đợt mời trước đó & xuất file đối chiếu" style="font-weight: 600;">
         📜 Lịch sử mời (<span id="historyCountBadge">0</span>)
       </button>
-      <div id="tabStatusBadge" class="status-badge checking">
+      <button type="button" id="btnOpenTapTspModal" class="chip-btn"
+        style="background: linear-gradient(135deg, #059669, #10B981); color: #fff; font-weight: 700; border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; box-shadow: 0 2px 6px rgba(16,185,129,0.3);"
+        title="Chuyển sang chế độ Đăng ký hàng loạt chiến dịch TAP/TSP">
+        🤝 Đăng ký TAP/TSP
+      </button>
+      <div id="tabStatusBadge" class="status-badge checking" title="Bấm để đồng bộ lại Shop này" style="cursor: pointer;">
         <span class="dot"></span>
         <span class="text">Đang dò tab TikTok...</span>
+        <button type="button" id="btnSyncShopManual" title="Bấm để đồng bộ lại theo Shop hiện tại" style="background:none;border:none;cursor:pointer;padding:0 2px;margin-left:5px;font-size:13px;display:inline-flex;align-items:center;line-height:1;opacity:0.85;transition:transform 0.3s ease;">🔄</button>
       </div>
       <span class="daily-limit-badge" id="dailyLimitBadge">Hạn mức 24h: 0/10.000 (0/200 nhóm)</span>
+    </div>
+
+    <!-- Multi-Tab Smart Running Banner (Phương án 2: Khóa & Điều hướng thông minh) -->
+    <div id="otherTabRunningBanner" class="other-tab-banner" hidden>
+      <div class="banner-left">
+        <span class="banner-icon">⚠️</span>
+        <div class="banner-text-box">
+          <strong>Đang có đợt mời KOC chạy tại Tab TikTok khác</strong>
+          <span id="otherTabRunningDetail" class="banner-subtext">Tiến độ: Đang xử lý...</span>
+        </div>
+      </div>
+      <div class="banner-right">
+        <button type="button" id="btnFocusRunningTab" class="banner-btn primary">👉 Chuyển sang Tab đang chạy</button>
+        <button type="button" id="btnViewRunningProgress" class="banner-btn secondary">👁️ Xem tiến trình tại đây</button>
+      </div>
     </div>
 
     <!-- 3-Column Grid -->
@@ -159,9 +180,15 @@
       <section class="invite-card invite-product-card">
         <div class="product-card-header">
           <h3>2. Chọn sản phẩm</h3>
-          <button type="button" id="btnScanProducts" class="primary-button-sm">
-            🔄 Quét từ Shop
-          </button>
+          <div style="display: flex; gap: 6px; align-items: center;">
+            <button type="button" id="btnOpenCommissionModal" class="btn-commission-config" title="Mở bảng điều chỉnh hoa hồng từng sản phẩm chuẩn TikTok">
+              <span>⛶ Cấu hình hoa hồng SP</span>
+              <strong id="commissionProductBadge" class="badge-count">0</strong>
+            </button>
+            <button type="button" id="btnScanProducts" class="primary-button-sm">
+              🔄 Quét từ Shop
+            </button>
+          </div>
         </div>
 
         <div class="product-search-row">
@@ -244,9 +271,13 @@
         <button type="button" id="btnOpenKocPoolFooter" class="secondary-button">📋 Quản lý KOC</button>
         <button type="button" id="btnOpenHistoryFooter" class="secondary-button"
           title="Xem lịch sử các lần mời trước đó & xuất file đối chiếu">📜 Lịch sử mời</button>
+        <button type="button" id="btnOpenAdvancedSettings" class="secondary-button"
+          title="Cài đặt khác: Lọc mẫu (51, 52, 56), Tỉ lệ hoàn đơn, Cách xử lý lời mời">⚙️ Cài đặt khác</button>
       </div>
       <div class="actions-right">
         <span id="statusQuickText" class="status-quick-text"></span>
+        <button type="button" id="btnDryRunFast" class="secondary-button" title="Kiểm tra tính hợp lệ KOC, sản phẩm & dự toán chia nhóm">Kiểm tra KOC</button>
+        <span id="conflictResultBadge" class="conflict-result-badge" style="display: none;"></span>
         <button type="button" id="btnConflictCheck" class="secondary-button">Kiểm trùng</button>
 
         <button type="button" id="btnSendReal" class="danger-button solid">Gửi thật</button>
@@ -347,6 +378,9 @@
             (Esc)</button>
           <button type="button" id="btnExecStop" class="danger-button solid"
             style="padding: 4px 12px; font-size: 12px;">Hủy bỏ</button>
+          <button type="button" id="btnExecSendCleanReal" class="secondary-button-sm"
+            style="background: linear-gradient(135deg, #10b981, #059669); color: #fff; border: 1px solid #059669; font-weight: 700; display: none;"
+            title="Gửi thật ngay cho toàn bộ KOC vừa được xác nhận sạch">🚀 Gửi thật ngay KOC sạch</button>
           <button type="button" id="btnExecClose" class="secondary-button-sm" style="font-weight: 600;">✕ Đóng
             bảng</button>
         </div>
@@ -461,6 +495,234 @@
         <button type="button" id="btnReportExportExcel" class="secondary-button-sm" style="padding: 6px 14px; font-size: 12px; background: rgba(16,185,129,0.15); color: #10B981; border: 1px solid #10B981;">📊 Xuất Excel</button>
         <button type="button" id="btnReportCopyKoc" class="secondary-button-sm" style="padding: 6px 14px; font-size: 12px;">📋 Copy KOC</button>
         <button type="button" id="btnReportClose" class="primary-button-sm" style="padding: 7px 20px; font-size: 13px; font-weight: 700; background: linear-gradient(135deg, #10B981, #059669); color: #fff; border: none; border-radius: 8px; cursor: pointer;">✓ Xong</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Quản Lý Sản Phẩm & Hoa Hồng Chuẩn TikTok -->
+  <div id="commissionModalOverlay" class="custom-modal-overlay commission-modal-overlay" hidden>
+    <div class="custom-modal-backdrop" id="commissionModalBackdrop"></div>
+    <div class="commission-modal-card">
+      <div class="commission-modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div class="custom-modal-icon-badge" style="background: rgba(124, 58, 237, 0.15); border: 1px solid #7C3AED;">📦</div>
+          <div>
+            <h3 style="color: var(--text); font-size: 16px; font-weight: 700; margin: 0;">Quản lý Sản phẩm & Hoa hồng</h3>
+            <p style="color: var(--text-muted); font-size: 12px; margin-top: 2px;">Chỉnh hoa hồng thường và Ads theo từng sản phẩm riêng biệt (tối đa 100 sản phẩm cho lời mời này).</p>
+          </div>
+        </div>
+        <button type="button" class="custom-modal-close-btn" id="btnCloseCommissionModal" title="Đóng">✕</button>
+      </div>
+
+      <!-- Toolbar -->
+      <div class="commission-modal-toolbar">
+        <div class="comm-toolbar-left">
+          <label class="comm-check-all-label">
+            <input type="checkbox" id="commTableCheckAll" class="square-chk">
+            <span>Chọn tất cả</span>
+          </label>
+          <button type="button" id="commBulkDeleteBtn" class="secondary-button-sm btn-delete-bulk" disabled>
+            🗑️ Xóa hàng loạt (<span id="commBulkDeleteCount">0</span>)
+          </button>
+          
+          <div class="comm-bulk-dropdown-wrap">
+            <button type="button" id="commBulkEditToggleBtn" class="secondary-button-sm" disabled>
+              ✏️ Chỉnh sửa hoa hồng hàng loạt ▾
+            </button>
+            <div id="commBulkEditPanel" class="comm-bulk-dropdown-panel" hidden>
+              <div style="font-weight: 700; font-size: 12.5px; margin-bottom: 8px; color: var(--text);">
+                Áp dụng cho <span id="commBulkEditCount" style="color: var(--brand);">0</span> sản phẩm đang chọn
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 8px;">
+                <label style="font-size: 12px;">
+                  <span style="font-weight: 600;">Hoa hồng tiêu chuẩn</span>
+                  <div style="display: flex; align-items: center; gap: 4px; margin-top: 3px;">
+                    <input type="number" id="bulkStdCommInput" placeholder="VD: 10" min="1" max="99" style="width: 100px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;">
+                    <span>%</span>
+                  </div>
+                </label>
+                <label style="font-size: 12px; display: flex; align-items: center; gap: 6px; cursor: pointer; margin-top: 4px;">
+                  <input type="checkbox" id="bulkAdsCommToggle" checked>
+                  <span style="font-weight: 600;">Hoa hồng Quảng cáo (Ads)</span>
+                </label>
+                <div id="bulkAdsCommRow" style="display: flex; align-items: center; gap: 4px; margin-left: 20px;">
+                  <input type="number" id="bulkAdsCommInput" placeholder="VD: 2" min="0" max="99" style="width: 100px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;">
+                  <span>%</span>
+                </div>
+                <div style="display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px;">
+                  <button type="button" id="bulkEditCancelBtn" class="secondary-button-sm">Đóng</button>
+                  <button type="button" id="bulkEditApplyBtn" class="primary-button-sm">Áp dụng</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="comm-toolbar-right">
+          <button type="button" id="commAddMoreProducts" class="primary-button-sm" style="background: linear-gradient(135deg, #7C3AED, #6366F1); color: #fff; border: none; font-weight: 600; padding: 6px 14px; border-radius: 6px; cursor: pointer;">
+            + Thêm sản phẩm
+          </button>
+        </div>
+      </div>
+
+      <!-- Table Scroll -->
+      <div class="commission-table-wrap">
+        <table class="commission-table" id="commissionProductTable">
+          <thead>
+            <tr>
+              <th style="width: 44px; text-align: center;"><input type="checkbox" id="commHeaderCheckbox"></th>
+              <th style="min-width: 300px;">SẢN PHẨM</th>
+              <th style="width: 140px;">GIÁ</th>
+              <th style="width: 220px;">TỶ LỆ HOA HỒNG TIÊU CHUẨN</th>
+              <th style="width: 120px; text-align: center;">HOA HỒNG ADS</th>
+              <th style="width: 220px;">TỶ LỆ HOA HỒNG QUẢNG CÁO</th>
+            </tr>
+          </thead>
+          <tbody id="commissionTableBody"></tbody>
+        </table>
+        <div id="commissionEmptyState" class="commission-empty-state" hidden>
+          Chưa có sản phẩm nào trong lời mời. Bấm <b>"+ Thêm sản phẩm"</b> để chọn sản phẩm từ kho của shop (tối đa 100).
+        </div>
+      </div>
+
+      <!-- Footer Summary & Actions -->
+      <div class="commission-modal-footer">
+        <div class="comm-footer-summary">
+          <span>Đã chọn: <strong id="commFooterCount">0</strong> / 100 sản phẩm</span>
+          <span style="color: var(--text-muted); margin: 0 4px;">·</span>
+          <span>Hoa hồng TB: <strong id="commFooterAvgStd" style="color: var(--brand);">0%</strong></span>
+        </div>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" id="btnCancelCommissionModal" class="secondary-button">Quay lại</button>
+          <button type="button" id="btnSaveCommissionModal" class="primary-button" style="background: linear-gradient(135deg, #7C3AED, #6366F1); border-color: #7C3AED;">Xác nhận & Hoàn tất</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Cài Đặt Khác (Lịch sử mẫu, Hoàn đơn & Cách xử lý lời mời chuẩn STONK) -->
+  <div id="advancedSettingsModal" class="custom-modal-overlay" hidden>
+    <div class="custom-modal-backdrop" id="advancedSettingsBackdrop"></div>
+    <div class="custom-modal-card" style="max-width: 560px;">
+      <div class="custom-modal-header">
+        <div class="custom-modal-icon-badge" style="background: #f1f5f9; color: #475569; font-size: 20px;">⚙️</div>
+        <div class="custom-modal-header-text">
+          <h3 style="font-size: 16px; font-weight: 700; color: #0f172a;">Cài đặt khác</h3>
+          <p style="font-size: 12px; color: #64748b; margin-top: 2px;">Chọn một trong 3 mục để thay đổi cấu hình</p>
+        </div>
+        <button type="button" class="custom-modal-close-btn" id="btnCloseAdvancedSettings" title="Đóng">✕</button>
+      </div>
+
+      <div class="custom-modal-body" style="padding: 16px 20px; max-height: 70vh; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;">
+        <!-- Khối 1: Bỏ qua KOC theo lịch sử mẫu -->
+        <details class="adv-settings-block" open style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 14px; background: #fff;">
+          <summary style="cursor: pointer; font-size: 13.5px; font-weight: 700; color: #1e293b; display: flex; justify-content: space-between; align-items: center; user-select: none;">
+            <span>Bỏ qua KOC theo lịch sử mẫu</span>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span id="advSummarySample" style="font-weight: 400; color: #64748b; font-size: 12px;">(không bỏ)</span>
+              <span class="adv-toggle-arrow" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </span>
+            </div>
+          </summary>
+          <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: #334155;">
+            <label style="display: flex; gap: 8px; align-items: center; cursor: pointer;">
+              <input type="checkbox" id="chkSkipSampleRejected" class="square-chk">
+              <span>Đã <strong>từ chối</strong> mẫu <small style="color: #64748b;">(51)</small></span>
+            </label>
+            <label style="display: flex; gap: 8px; align-items: center; cursor: pointer;">
+              <input type="checkbox" id="chkSkipSampleCancelled" class="square-chk">
+              <span>Đã <strong>huỷ</strong> yêu cầu mẫu <small style="color: #64748b;">(56)</small></span>
+            </label>
+            <label style="display: flex; gap: 8px; align-items: center; cursor: pointer;">
+              <input type="checkbox" id="chkSkipSampleExpired" class="square-chk">
+              <span>Yêu cầu mẫu <strong>đã hết hạn</strong> <small style="color: #64748b;">(52)</small></span>
+            </label>
+            <small style="color: #64748b; line-height: 1.4; margin-top: 2px;">Dựa trên lịch sử yêu cầu mẫu đã đồng bộ về máy. Tích cái nào bỏ cái đó — không tích thì gửi hết.</small>
+            
+            <hr style="border: 0; border-top: 1px solid #f1f5f9; margin: 6px 0;">
+            
+            <label style="display: flex; gap: 8px; align-items: center; cursor: pointer;">
+              <input type="checkbox" id="chkSkipHighRefund" class="square-chk">
+              <span>Bỏ KOC có <strong>tỉ lệ hoàn</strong> cao hơn
+                <input type="number" id="inputRefundThreshold" value="20" min="1" max="100" step="1"
+                  style="width: 58px; padding: 3px 6px; border-radius: 6px; border: 1px solid #cbd5e1; font-weight: 600; text-align: center;"> %</span>
+            </label>
+            <small style="color: #64748b; line-height: 1.4;">Tỉ lệ hoàn tự tính từ Hiệu suất Shop, lấy mức CAO HƠN giữa (GMV hoàn ÷ GMV) và (số món hoàn ÷ số món bán) — vì hai cột này thường lệch nhau. Chỉ áp được cho KOC đã có số liệu hiệu suất; KOC chưa có số liệu vẫn được gửi.</small>
+          </div>
+        </details>
+
+        <!-- Khối 2: Cách xử lý lời mời (Khung đỏ STONK) -->
+        <details class="adv-settings-block" open style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 14px; background: #fff;">
+          <summary style="cursor: pointer; font-size: 13.5px; font-weight: 700; color: #1e293b; display: flex; justify-content: space-between; align-items: center; user-select: none;">
+            <span>Cách xử lý lời mời</span>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span id="advSummaryInviteStrategy" style="font-weight: 400; color: #64748b; font-size: 12px;">(chỉ tạo mới)</span>
+              <span class="adv-toggle-arrow" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </span>
+            </div>
+          </summary>
+          <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: #334155;">
+            <label style="display: flex; gap: 8px; align-items: flex-start; cursor: pointer;">
+              <input type="checkbox" id="chkStrategyTaoMoi" class="square-chk" checked style="margin-top: 2px;">
+              <span><strong>Tạo lời mời mới</strong><br><small style="color: #64748b;">Dùng khi bạn muốn tách thành một chiến dịch riêng.</small></span>
+            </label>
+
+            <label style="display: flex; gap: 8px; align-items: flex-start; cursor: pointer;">
+              <input type="checkbox" id="chkStrategyNhetDotCu" class="square-chk" style="margin-top: 2px;">
+              <span><strong>Nhét vào đợt có sẵn khớp sản phẩm</strong><br><small style="color: #64748b;">Chỉ nhét vào đợt đã chứa ĐỦ các sản phẩm của lần mời này. Dùng lại chỗ trống nên không tốn suất nhóm. Ưu tiên đợt sắp hết hạn.</small></span>
+            </label>
+
+            <label style="display: flex; gap: 8px; align-items: flex-start; cursor: pointer;">
+              <input type="checkbox" id="chkStrategyDonDotCu" class="square-chk" style="margin-top: 2px;">
+              <span><strong>Dọn KOC chưa chấp nhận</strong> quá
+                <input type="number" id="inputStrategyDonNgay" value="14" min="1" max="180" step="1"
+                  style="width: 54px; padding: 2px 6px; border-radius: 6px; border: 1px solid #cbd5e1; font-weight: 600; text-align: center;"> ngày
+                <br><small style="color: #64748b;">Gỡ KOC im lặng quá lâu khỏi đợt khớp sản phẩm để lấy chỗ. <strong>Người đã chấp nhận không bị đụng.</strong></small>
+              </span>
+            </label>
+
+            <hr style="border: 0; border-top: 1px solid #f1f5f9; margin: 2px 0;">
+
+            <div style="display: flex; gap: 8px; align-items: flex-start;">
+              <span style="font-size: 14px; margin-top: 1px;">🔎</span>
+              <span><strong>Kiểm tra danh sách trước khi gửi (Khuyên dùng)</strong><br><small style="color: #64748b;">Hệ thống tự chuẩn bị danh sách phù hợp để quá trình gửi ổn định.</small></span>
+            </div>
+
+            <div style="display: flex; gap: 8px; align-items: flex-start;">
+              <span style="font-size: 14px; margin-top: 1px;">⏱️</span>
+              <span><strong>Nghỉ giữa hai nhóm</strong>
+                <input type="number" id="inputStrategyNghiGiay" value="1" min="0" max="30" step="0.5"
+                  style="width: 58px; padding: 2px 6px; border-radius: 6px; border: 1px solid #cbd5e1; font-weight: 600; text-align: center;"> giây
+                <br><small style="color: #64748b;">Mời xong một nhóm thì dừng chừng này rồi mới sang nhóm kế, tránh gọi dồn dập. Để <strong>0</strong> là chạy liền không nghỉ.</small>
+              </span>
+            </div>
+
+            <label style="display: flex; gap: 8px; align-items: flex-start; cursor: pointer;">
+              <input type="checkbox" id="chkStrategyGoTrung" class="square-chk" style="margin-top: 2px;">
+              <span><strong>Kéo KOC trùng về lượt mời này</strong><br>
+                <small style="color: #64748b;">KOC đang nằm trong lời mời cũ sẽ <strong>bị gỡ khỏi lời mời đó</strong> để mời lại ở lượt này — đúng như nút “Chuyển đến lời mời mới” khi làm tay. Không bật thì KOC trùng bị bỏ qua như trước.</small>
+              </span>
+            </label>
+
+            <label style="display: flex; gap: 8px; align-items: flex-start; cursor: pointer;">
+              <input type="checkbox" id="chkStrategyCapNhatHoaHong" class="square-chk" style="margin-top: 2px;">
+              <span><strong>Cập nhật hoa hồng</strong> của đợt cũ theo lần mời này<br>
+                <small style="color: #64748b;">Ví dụ đợt cũ có 10 sản phẩm, lần này bạn mời 5 — <strong>giữ nguyên cả 10</strong>, chỉ đổi hoa hồng của 5 sản phẩm trùng. Áp cho <strong>toàn bộ đợt</strong>, kể cả KOC đã chấp nhận.<br>
+                Không tích: đợt nào lệch hoa hồng sẽ bị <strong>bỏ qua</strong> thay vì sửa.</small>
+              </span>
+            </label>
+          </div>
+        </details>
+      </div>
+
+      <div class="custom-modal-footer" style="padding: 12px 20px; border-top: 1px solid #f1f5f9; display: flex; justify-content: flex-end; gap: 8px; background: #fafafa;">
+        <button type="button" id="btnSaveAdvancedSettings" class="primary-button" style="padding: 7px 18px; font-size: 13px; font-weight: 600;">Lưu cài đặt</button>
       </div>
     </div>
   </div>

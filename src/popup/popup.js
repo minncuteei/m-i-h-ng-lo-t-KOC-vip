@@ -3,6 +3,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const statusTitle = document.getElementById("statusTitle");
   const statusSub = document.getElementById("statusSub");
   const btnOpenModal = document.getElementById("btnOpenModal");
+  const btnOpenTapTsp = document.getElementById("btnOpenTapTsp");
   const btnOpenAffiliate = document.getElementById("btnOpenAffiliate");
 
   let activeTikTokTab = null;
@@ -30,6 +31,9 @@ document.addEventListener("DOMContentLoaded", async () => {
           "https://affiliate-us.tiktok.com/*",
           "https://affiliate.tiktokglobalshop.com/*",
           "https://affiliate.tiktokshopglobalselling.com/*",
+          "https://seller-vn.tiktok.com/*",
+          "https://seller.tiktok.com/*",
+          "https://seller-us.tiktok.com/*",
         ]
       });
 
@@ -78,7 +82,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           await chrome.windows.update(activeTikTokTab.windowId, { focused: true });
         }
 
-        // Gửi lệnh mở Modal trực tiếp trên trang
+        // Gửi lệnh mở Modal Form trực tiếp trên trang
         await chrome.tabs.sendMessage(activeTikTokTab.id, { type: "KOCVIP_TOGGLE_MODAL" }, { frameId: 0 }).catch(() => null);
         window.close();
         return;
@@ -93,7 +97,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     window.close();
   });
 
-  // 2. Bấm mở trang TikTok Shop Affiliate
+  // 2. Bấm mở Bảng Đăng Ký Hàng Loạt TAP/TSP
+  btnOpenTapTsp?.addEventListener("click", async () => {
+    await chrome.tabs.create({
+      url: chrome.runtime.getURL("ui/tap-tsp.html"),
+      active: true,
+    });
+    window.close();
+  });
+
+  // 3. Bấm mở trang TikTok Shop Affiliate
   btnOpenAffiliate.addEventListener("click", async () => {
     if (activeTikTokTab?.id) {
       await chrome.tabs.update(activeTikTokTab.id, { active: true });

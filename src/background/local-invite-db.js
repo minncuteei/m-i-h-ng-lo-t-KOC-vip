@@ -542,6 +542,22 @@ export async function getCachedKocs({ handles = [] } = {}) {
   return results;
 }
 
+// Lấy danh sách Sổ đen (Blacklist KOC vi phạm)
+export async function getBlacklist(payload = {}) {
+  const shopId = typeof payload === "string" ? payload : payload?.shopId;
+  const db = await openLocalInviteDb();
+  const tx = db.transaction("blacklist", "readonly");
+  const store = tx.objectStore("blacklist");
+  let list = [];
+  if (shopId) {
+    const index = store.index("shopId");
+    list = await requestResult(index.getAll(IDBKeyRange.only(shopId)));
+  } else {
+    list = await requestResult(store.getAll());
+  }
+  return list || [];
+}
+
 // Router tiếp nhận yêu cầu thao tác DB từ Content Script hoặc Side Panel
 export async function handleLocalInviteDbOperation(payload = {}) {
   const { op } = payload;
@@ -569,7 +585,7 @@ export async function handleLocalInviteDbOperation(payload = {}) {
     case "addToBlacklist":
       return addToBlacklist(payload);
     case "getBlacklist":
-      return getBlacklist();
+      return getBlacklist(payload);
     case "saveCachedKocs":
       return saveCachedKocs(payload);
     case "getCachedKocs":

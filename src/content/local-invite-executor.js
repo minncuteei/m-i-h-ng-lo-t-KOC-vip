@@ -247,37 +247,70 @@
         method: "GET",
         path: "/api/v1/affiliate/account/all_sellers/get",
         noShopInject: true,
+        noLog: true,
       });
+      const { shopId: currentShopId } = getShopContext();
       if (res?.body?.data?.sellers_data) {
         const sellers = res.body.data.sellers_data;
+        // 1. Ưu tiên tìm đúng seller / shop khớp với shopId trên URL hiện tại
+        if (currentShopId) {
+          for (const [sId, sellerObj] of Object.entries(sellers)) {
+            const matchedShop = (sellerObj?.shops || []).find(sh => String(sh?.shop_id || "") === String(currentShopId));
+            if (matchedShop?.shop_name) {
+              const sName = matchedShop.shop_name.trim();
+              await safeStorageSet({ kocvip_shop_name: sName, kocvip_last_shop_id: currentShopId });
+              return sName;
+            }
+            if (String(sId) === String(currentShopId) || String(sellerObj?.seller_id || "") === String(currentShopId)) {
+              const sName = (sellerObj?.shops?.[0]?.shop_name || sellerObj?.global_seller?.global_seller_name || "").trim();
+              if (sName) {
+                await safeStorageSet({ kocvip_shop_name: sName, kocvip_last_shop_id: currentShopId });
+                return sName;
+              }
+            }
+          }
+        }
+        // 2. Nếu không có shopId hoặc chưa khớp, lấy seller đầu tiên
         for (const [sId, sellerObj] of Object.entries(sellers)) {
-          const shopName = sellerObj?.shops?.[0]?.shop_name || sellerObj?.global_seller?.global_seller_name || "";
+          const shopName = (sellerObj?.shops?.[0]?.shop_name || sellerObj?.global_seller?.global_seller_name || "").trim();
           if (shopName) {
             await safeStorageSet({ kocvip_shop_name: shopName, kocvip_last_shop_id: sId });
             return shopName;
           }
         }
       }
-    } catch (e) {
-      console.warn("[KOC VIP] fetchShopInfoFromTikTokAPI error:", e);
+    } catch {
+      // Bỏ qua lỗi êm ái khi tab chưa sẵn sàng, sẽ dùng extractShopNameFromDOM()
     }
     return "";
   }
 
-  // Tự động nhận diện và đồng bộ tên shop chuẩn từ API & trang TikTok
+  // Tự động nhận diện và đồng bộ tên shop chuẩn từ DOM và API
   setTimeout(async () => {
-    let sName = await fetchShopInfoFromTikTokAPI();
-    if (!sName) sName = extractShopNameFromDOM();
+    let sName = extractShopNameFromDOM();
+    if (!sName) {
+      sName = await fetchShopInfoFromTikTokAPI();
+    }
     if (sName) {
       safeStorageSet({ kocvip_shop_name: sName });
     }
-  }, 800);
+  }, 1200);
 
+  let lastShopApiFetchTime = 0;
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === "KOCVIP_GET_DOM_SHOP_NAME") {
       (async () => {
-        let sName = await fetchShopInfoFromTikTokAPI();
-        if (!sName) sName = extractShopNameFromDOM();
+        let sName = extractShopNameFromDOM();
+        if (!sName) {
+          const stored = await safeStorageGet(["kocvip_shop_name"]);
+          if (stored?.kocvip_shop_name && stored.kocvip_shop_name !== "Sốp") {
+            sName = stored.kocvip_shop_name;
+          }
+        }
+        if (!sName && (Date.now() - lastShopApiFetchTime > 300000)) {
+          lastShopApiFetchTime = Date.now();
+          sName = await fetchShopInfoFromTikTokAPI();
+        }
         sendResponse({ success: true, shopName: sName });
       })();
       return true;
@@ -296,15 +329,14 @@
             const clean = String(name).trim();
             const lower = clean.toLowerCase();
 
-            // QUY TẮC BẮT BUỘC: Chỉ lấy STT khi nhóm có chứa chữ ký nhận diện của bạn/tool
-            // (Ví dụ: 'x nhatminh', 'x nm', 'x nm_', 'nhatminh', ' x ')
-            // Loại bỏ 100% các nhóm tự do chứa số như 'khẩu trang 1907', 'combo 99k', 'quần 2024'
+            // QUY TẮC: Lấy STT khi nhóm có chứa chữ ký nhận diện của tool hoặc tiền tố chiến dịch
             const hasSignature = lower.includes("x nhatminh") || 
                                  lower.includes("x nm") || 
                                  lower.includes("x nm_") || 
                                  lower.includes("x nm/") ||
                                  lower.includes("nhatminh") ||
-                                 /\s+x\s+/.test(lower);
+                                 /\s+x\s+/.test(lower) ||
+                                 (targetPrefix && lower.includes(targetPrefix));
 
             if (!hasSignature) {
               return 0; // Bỏ qua nếu không có chữ ký nhận diện
@@ -327,8 +359,8 @@
             return 0;
           }
 
-          // Quét trạng thái 5 (All / Tất cả) + 1, 2, 3, 4 để bao phủ 100% nhóm
-          const statusesToScan = [5, 1, 2, 3, 4];
+          // Quét nhanh trạng thái 5 (All) và 1 (Active) để lấy STT lớn nhất hiện hữu
+          const statusesToScan = [5, 1];
           const scannedGroupIds = new Set();
 
           for (const status of statusesToScan) {
@@ -338,6 +370,7 @@
                 path: "/api/v1/oec/affiliate/seller/invitation_group/search",
                 shopId,
                 shopRegion: region,
+                noLog: true,
                 body: { cur_page: 1, invitation_group_status: status, page_size: 50, search_params: { filter_accept_status: 3, query_items: [] } },
               });
               const list = res?.body?.data?.invitation_group_list || res?.body?.data?.invitation_list || [];
@@ -383,14 +416,16 @@
     const context = getShopContext();
     return new Promise((resolve, reject) => {
       const timerWarning = setTimeout(() => {
-        emitLog(`[KOCVIP API] Đang chờ máy chủ TikTok phản hồi (${request.path})...`);
-      }, 4000);
+        if (!request.noLog && currentActiveRun && !currentActiveRun.completed) {
+          emitLog(`[KOCVIP API] Đang chờ máy chủ TikTok phản hồi (${request.path})...`);
+        }
+      }, 8000);
 
       const timeout = setTimeout(() => {
         clearTimeout(timerWarning);
         window.removeEventListener("message", onMessage);
-        reject(new Error("TikTok API không phản hồi sau 25s (mạng chậm hoặc phiên TikTok đang bị tạm nghẽn)"));
-      }, 25000);
+        reject(new Error("TikTok API không phản hồi sau 60s (mạng chậm hoặc phiên TikTok đang bị tạm nghẽn)"));
+      }, 60000);
 
       function onMessage(event) {
         if (event.source !== window || event.origin !== window.location.origin) return;
@@ -602,6 +637,158 @@
     };
   }
 
+  function buildCreatorsAddBody(groupId, recipients) {
+    return {
+      group_id: String(groupId || ""),
+      creator_ids: (recipients || [])
+        .map(recipient => String(recipient.creatorOecId || recipient.creatorId || "").trim())
+        .filter(id => /^\d{8,}$/.test(id)),
+    };
+  }
+
+  // Tìm các nhóm lời mời cũ còn slot trống (< 50 KOC) và khớp sản phẩm
+  async function timNhomCuKhopSanPham(manifest, shopId, region, callTikTok, controller) {
+    const selectedProducts = manifest.draft?.products || [];
+    if (!selectedProducts.length) return [];
+
+    const targetProductIds = new Set(selectedProducts.map(p => String(p.productId || p.id || "").trim()).filter(Boolean));
+    const capNhatHoaHong = Boolean(manifest.draft?.chienLuocCapNhatHoaHong);
+
+    try {
+      emitLog(`[KOCVIP TIẾT KIỆM TRẦN] Đang quét các nhóm lời mời cũ của Shop để tìm đợt còn chỗ trống (< 50 KOC)...`);
+      const searchRes = await callTikTok({
+        method: "POST",
+        path: "/api/v1/oec/affiliate/seller/invitation_group/search",
+        shopId,
+        shopRegion: region,
+        body: {
+          cur_page: 1,
+          page: 1,
+          page_size: 50,
+          search_params: { search_group_type: [4, 1, 5, 3, 2] },
+          invitation_group_status: 1,
+        },
+      }, 2, true);
+
+      const searchCode = Number(searchRes?.body?.code ?? (searchRes?.httpStatus === 200 ? 0 : searchRes?.httpStatus ?? -1));
+      if (!searchRes?.ok || searchCode !== 0) {
+        emitLog(`[KOCVIP TIẾT KIỆM TRẦN] Không đọc được danh sách nhóm cũ (Code ${searchCode}): ${searchRes?.body?.message || "Lỗi mạng"}`);
+        return [];
+      }
+
+      const data = searchRes?.body?.data || {};
+      const groups = data.invitation_group_list || data.invitation_list || data.invitations || data.list || data.groups || [];
+      if (!Array.isArray(groups) || !groups.length) {
+        emitLog(`[KOCVIP TIẾT KIỆM TRẦN] Không tìm thấy nhóm lời mời đang hoạt động nào.`);
+        return [];
+      }
+
+      const nhomPhuHop = [];
+      const now = Date.now();
+
+      for (const g of groups) {
+        const gid = String(g.id || g.invitation_group_id || g.invitation_id || "").trim();
+        if (!gid) continue;
+
+        // Bỏ qua nhóm đã hết hạn
+        const endTime = Number(g.end_time || g.expire_time || 0) * 1000;
+        if (endTime > 0 && endTime <= now) continue;
+
+        // Số lượng creator hiện tại (tối đa 50)
+        const count = Number(g.creator_count || g.creator_cnt || g.creator_num || (g.creator_id_list?.length) || 0);
+        if (count >= 50) continue;
+        const choTrong = 50 - count;
+
+        // Kiểm tra khớp sản phẩm: nhóm cũ phải chứa đủ các sản phẩm của đợt này
+        const groupProducts = g.product_list || g.products || [];
+        const groupProductMap = new Map();
+        for (const gp of groupProducts) {
+          const pid = String(gp.product_id || gp.productId || gp.id || "").trim();
+          if (pid) groupProductMap.set(pid, gp);
+        }
+
+        let khopSanPham = true;
+        for (const pid of targetProductIds) {
+          if (!groupProductMap.has(pid)) {
+            khopSanPham = false;
+            break;
+          }
+        }
+        if (!khopSanPham) continue;
+
+        // Nếu không cho phép cập nhật hoa hồng, tỷ lệ hoa hồng phải khớp
+        if (!capNhatHoaHong) {
+          let khopHoaHong = true;
+          for (const sp of selectedProducts) {
+            const pid = String(sp.productId || sp.id || "").trim();
+            const gp = groupProductMap.get(pid);
+            if (gp) {
+              const targetComm = Number(sp.target_commission || 0);
+              const groupComm = Number(gp.commission_rate || gp.commissionRate || gp.target_commission || 0);
+              if (targetComm > 0 && groupComm > 0 && targetComm !== groupComm) {
+                khopHoaHong = false;
+                break;
+              }
+            }
+          }
+          if (!khopHoaHong) continue;
+        }
+
+        nhomPhuHop.push({
+          id: gid,
+          name: g.name || `Nhóm_${gid}`,
+          creatorCount: count,
+          choTrong,
+          endTime,
+        });
+      }
+
+      nhomPhuHop.sort((a, b) => b.choTrong - a.choTrong);
+      emitLog(`[KOCVIP TIẾT KIỆM TRẦN] Tìm thấy ${nhomPhuHop.length} nhóm cũ khớp sản phẩm còn chỗ trống (Tổng ${nhomPhuHop.reduce((acc, x) => acc + x.choTrong, 0)} slots trống).`);
+      return nhomPhuHop;
+    } catch (err) {
+      emitLog(`[KOCVIP TIẾT KIỆM TRẦN] Lỗi khi tìm nhóm cũ: ${err.message}`, true);
+      return [];
+    }
+  }
+
+  // Thêm KOC vào nhóm cũ còn chỗ bằng API creators_add
+  async function nhetKocVaoNhomCu(nhom, kocs, manifest, shopId, region, callTikTok, controller) {
+    if (!nhom?.id || !kocs?.length) return { success: false, addedCount: 0 };
+
+    emitLog(`[KOCVIP TIẾT KIỆM TRẦN] Đang nhét ${kocs.length} KOC vào nhóm cũ "${nhom.name}" (ID: ${nhom.id}, còn ${nhom.choTrong} chỗ)...`);
+    const addBody = buildCreatorsAddBody(nhom.id, kocs);
+
+    const res = await callTikTok({
+      method: "POST",
+      path: "/api/v1/oec/affiliate/seller/invitation_group/creators_add",
+      shopId,
+      shopRegion: region,
+      body: addBody,
+    });
+
+    const code = Number(res?.body?.code ?? (res?.httpStatus === 200 ? 0 : res?.httpStatus ?? -1));
+    const status = res?.httpStatus || res?.status || (res?.ok ? 200 : 400);
+
+    if (code === 0 || (res?.ok && code === 0)) {
+      const data = res?.body?.data || {};
+      const successCnt = Number(data.success_cnt ?? kocs.length);
+      emitLog(`[KOCVIP TIẾT KIỆM TRẦN] ✅ Nhét thành công ${successCnt} KOC vào nhóm cũ "${nhom.name}" (KHÔNG tốn quota 200 nhóm/ngày)!`);
+      nhom.choTrong = Math.max(0, nhom.choTrong - successCnt);
+      return { success: true, addedCount: successCnt };
+    }
+
+    const errMsg = String(res?.body?.message || res?.error || "");
+    if (code === 98001004 || errMsg.toLowerCase().includes("exceed max creator") || res?.body?.nhomDay) {
+      emitLog(`[KOCVIP TIẾT KIỆM TRẦN] Nhóm "${nhom.name}" đã đầy trên TikTok. Đóng slot nhóm này.`);
+      nhom.choTrong = 0;
+      return { success: false, groupFull: true, addedCount: 0 };
+    }
+
+    emitLog(`[KOCVIP TIẾT KIỆM TRẦN] creators_add vào nhóm "${nhom.name}" thất bại (HTTP ${status}, Code ${code}): ${errMsg}`, true);
+    return { success: false, addedCount: 0, error: errMsg };
+  }
+
   // DỰNG BODY CONFLICT_CHECK KHỚP 100% HAR ENTRY 126 & 135
   function buildConflictCheckBody(draft, recipients) {
     return {
@@ -726,6 +913,228 @@
       }
     }
     return "";
+  }
+
+  // Khử trùng lặp và tạo group_pair chuẩn TikTok để gỡ KOC trùng
+  function capGoTrung(body, batch) {
+    const data = body?.data || {};
+    const trongLo = new Set();
+    for (const r of batch || []) {
+      if (r.creatorOecId) trongLo.add(String(r.creatorOecId));
+      if (r.creatorId) trongLo.add(String(r.creatorId));
+    }
+    const daCo = new Set();
+    const cap = [];
+    for (const nhom of (data.conflict_list || [])) {
+      const groupId = String(nhom?.invitation_group_id || nhom?.id || nhom?.invitation_group?.id || "");
+      if (!groupId) continue;
+      for (const item of (nhom?.creator_id_list || [])) {
+        const cid = String(item?.base_info?.creator_oec_id || item?.creator_oec_id || item?.creator_id || (typeof item === "string" ? item : ""));
+        if (!cid || !trongLo.has(cid)) continue;
+        const khoa = `${cid}|${groupId}`;
+        if (daCo.has(khoa)) continue;
+        daCo.add(khoa);
+        cap.push({ creator_id: cid, invitation_group_id: groupId });
+      }
+    }
+    return cap;
+  }
+
+  let isQuetTrungCancelled = false;
+
+  // QUÉT TRÙNG ĐỘC LẬP SIÊU TỐC (Fast-Sweep ~400ms/lô 50 KOC)
+  // Không đụng IndexedDB, không delay tạo nhóm 7-8s, stream tiến độ trực tiếp về Panel UI
+  async function quetTrungDocLap(payload, baoTienDo) {
+    isQuetTrungCancelled = false;
+    const shopId = String(payload.shopId || getShopContext().shopId || "");
+    const region = String(payload.region || getShopContext().region || "VN").toUpperCase();
+    const draft = payload.draft || {};
+    const ds = Array.isArray(payload.creators) ? payload.creators : [];
+    const coLo = Math.min(50, Math.max(1, Number(payload.batchSize || 50)));
+    if (!shopId || !ds.length) return { tong: 0, trung: 0, sach: 0, chiTiet: [] };
+
+    // 1. Phục hồi / tra cứu OEC ID từ IndexedDB hoặc import_check siêu tốc
+    const handleToOecCache = new Map();
+    try {
+      const cached = await localDb("getCachedKocs");
+      if (Array.isArray(cached)) {
+        for (const item of cached) {
+          const h = String(item.handle || "").replace(/^@/, "").toLowerCase().trim();
+          const oec = String(item.creatorOecId || item.oec_id || "").trim();
+          if (h && isOecIdValid(oec)) handleToOecCache.set(h, oec);
+        }
+      }
+    } catch (_) {}
+
+    // Gán OEC ID cho KOC nào đã có trong cache
+    for (const r of ds) {
+      if (!isOecIdValid(r.creatorOecId)) {
+        const h = String(r.handle || "").replace(/^@/, "").toLowerCase().trim();
+        if (handleToOecCache.has(h)) r.creatorOecId = handleToOecCache.get(h);
+      }
+    }
+
+    // Các KOC còn thiếu OEC ID -> Gọi import_check siêu tốc (nhịp 300ms)
+    const missing = ds.filter(r => !isOecIdValid(r.creatorOecId));
+    if (missing.length > 0 && !isQuetTrungCancelled) {
+      const newlyResolved = [];
+      const batchSize = 50;
+      baoTienDo?.({ daQuet: 0, tong: ds.length, trung: 0, sach: 0, trangThai: "dang-enrich", msg: `Đang tra cứu ID TikTok cho ${missing.length} KOC...` });
+
+      for (let i = 0; i < missing.length; i += batchSize) {
+        if (isQuetTrungCancelled) break;
+        const slice = missing.slice(i, i + batchSize);
+        const handleNames = slice.map(r => String(r.handle || "").replace(/^@/, "").trim()).filter(Boolean);
+        if (handleNames.length > 0) {
+          try {
+            const res = await executeInPage({
+              method: "POST",
+              path: "/api/v1/oec/affiliate/crm/creator/import_check",
+              body: { handle_names: handleNames },
+              shopId,
+              region,
+              noLog: true,
+            });
+            const foundList = res?.body?.data?.creators || res?.body?.creators || [];
+            for (const item of foundList) {
+              const base = item.base || item.creator_base || item || {};
+              const h = String(base.handle_name || item.handle_name || "").replace(/^@/, "").toLowerCase().trim();
+              const oec = String(base.oec_id || base.creator_oec_id || item.oec_id || item.creator_oec_id || "").trim();
+              const nick = String(base.nickname || item.nickname || h).trim();
+              if (h && isOecIdValid(oec)) {
+                handleToOecCache.set(h, oec);
+                newlyResolved.push({ handle: h, creatorOecId: oec, nickname: nick });
+              }
+            }
+            for (const r of slice) {
+              const h = String(r.handle || "").replace(/^@/, "").toLowerCase().trim();
+              if (handleToOecCache.has(h)) r.creatorOecId = handleToOecCache.get(h);
+            }
+          } catch (eEnrich) {
+            console.warn("[Quét trùng] import_check lỗi:", eEnrich);
+          }
+        }
+        baoTienDo?.({ daQuet: 0, tong: ds.length, trung: 0, sach: 0, trangThai: "dang-enrich", msg: `Đã tra cứu ID: ${Math.min(i + batchSize, missing.length)}/${missing.length} KOC...` });
+        if (i + batchSize < missing.length && !isQuetTrungCancelled) await sleep(300 + Math.floor(Math.random() * 100));
+      }
+
+      if (newlyResolved.length > 0) {
+        try { await localDb("saveCachedKocs", { creators: newlyResolved }); } catch (_) {}
+      }
+    }
+
+    // 2. Quét conflict_check siêu tốc cho toàn bộ danh sách KOC (nhịp 350-450ms)
+    const chiTiet = [];
+    const idTrung = new Set();
+    const idDaCheckThanhCong = new Set();
+    const idChuaXacDinh = new Set();
+    let daQuet = 0;
+
+    for (let i = 0; i < ds.length; i += coLo) {
+      if (isQuetTrungCancelled) break;
+      const lo = ds.slice(i, i + coLo);
+      const loHopLe = lo.filter(r => isOecIdValid(r.creatorOecId) || /^\d{8,}$/.test(String(r.creatorId || "").trim()));
+
+      for (const r of lo) {
+        const id = String(r.creatorOecId || r.creatorId || r.handle || "").trim();
+        if (!loHopLe.includes(r)) idChuaXacDinh.add(id);
+      }
+
+      if (!loHopLe.length) {
+        daQuet += lo.length;
+        baoTienDo?.({ daQuet, tong: ds.length, trung: idTrung.size, sach: idDaCheckThanhCong.size - idTrung.size, trangThai: "dang-quet" });
+        continue;
+      }
+
+      const checkBody = buildConflictCheckBody(draft, loHopLe);
+      let res = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (isQuetTrungCancelled) break;
+        try {
+          res = await executeInPage({
+            method: "POST",
+            path: "/api/v1/oec/affiliate/seller/invitation_group/conflict_check",
+            body: checkBody,
+            shopId,
+            region,
+            noLog: true,
+          });
+          if (res?.body?.captchaRequired) {
+            baoTienDo?.({ daQuet, tong: ds.length, trung: idTrung.size, sach: idDaCheckThanhCong.size - idTrung.size, trangThai: "captcha" });
+            await sleep(3000);
+            continue;
+          }
+          if (res?.ok || res?.body?.code === 0) break;
+        } catch (eReq) {
+          if (attempt < 2) await sleep(500 * (attempt + 1));
+        }
+      }
+
+      const resBody = res?.body || {};
+      const resCode = Number(resBody.code ?? (res?.ok ? 0 : -1));
+      if (res?.ok || resCode === 0) {
+        for (const r of loHopLe) {
+          const cid = String(r.creatorOecId || r.creatorId || "").trim();
+          if (cid) idDaCheckThanhCong.add(cid);
+        }
+
+        const data = resBody.data || {};
+        for (const nhom of (data.conflict_list || [])) {
+          const oldGroupId = String(nhom?.invitation_group_id || nhom?.id || "");
+          const oldGroupName = String(nhom?.name || nhom?.group_name || "");
+          for (const it of (nhom?.creator_id_list || [])) {
+            const cid = String(it?.base_info?.creator_oec_id || it?.creator_oec_id || it?.creator_id || (typeof it === "string" ? item : ""));
+            if (cid) {
+              idTrung.add(cid);
+              chiTiet.push({ creatorId: cid, oldGroupId, oldGroupName });
+            }
+          }
+        }
+        for (const item of (data.conflict_cids || [])) {
+          if (Array.isArray(item?.cids)) {
+            for (const c of item.cids) idTrung.add(String(c));
+          }
+        }
+      } else {
+        // Lỗi lô này -> đánh dấu chưa xác định
+        for (const r of lo) {
+          const cid = String(r.creatorOecId || r.creatorId || r.handle || "").trim();
+          if (cid) idChuaXacDinh.add(cid);
+        }
+      }
+
+      daQuet += lo.length;
+      const sachHienTai = Math.max(0, idDaCheckThanhCong.size - idTrung.size);
+      baoTienDo?.({
+        daQuet,
+        tong: ds.length,
+        trung: idTrung.size,
+        sach: sachHienTai,
+        trangThai: isQuetTrungCancelled ? "cancelled" : "dang-quet",
+        loHienTai: Math.ceil(daQuet / coLo),
+        tongLo: Math.ceil(ds.length / coLo),
+      });
+
+      if (i + coLo < ds.length && !isQuetTrungCancelled) {
+        await sleep(350 + Math.floor(Math.random() * 150));
+      }
+    }
+
+    const idSach = [...idDaCheckThanhCong].filter(id => !idTrung.has(id));
+    const fingerprint = invitationEligibilityFingerprint(draft, shopId, region);
+
+    return {
+      tong: ds.length,
+      trung: idTrung.size,
+      sach: idSach.length,
+      chuaXacDinh: idChuaXacDinh.size,
+      idTrung: [...idTrung],
+      idSach,
+      chiTiet,
+      kiemSachFingerprint: fingerprint,
+      creators: ds,
+      cancelled: isQuetTrungCancelled,
+    };
   }
 
   let lastCaptchaResolvedAt = 0;
@@ -899,8 +1308,8 @@
     missing = recipients.filter(r => !isOecIdValid(r.creatorOecId));
     if (!missing.length) return;
 
-    // 3. Batch 100 handles per request tới API TikTok Shop import_check (Chuẩn STONK)
-    const batchSize = 100;
+    // 3. Batch 50 handles per request tới API TikTok Shop import_check (Chuẩn an toàn Bản 2)
+    const batchSize = 50;
     const newlyResolvedForDb = [];
 
     for (let i = 0; i < missing.length; i += batchSize) {
@@ -951,12 +1360,10 @@
           }
         }
       } catch (err) {
-        console.warn("[KOC VIP] Tra cứu import_check 100 KOC lỗi:", err);
+        console.warn("[KOC VIP] Tra cứu import_check KOC lỗi:", err);
       }
 
-      // Microtask yield + delay 150ms siêu mượt
-      await Promise.resolve();
-      await cancellableSleep(150 + Math.floor(Math.random() * 50), manifest.serverRunId);
+      await cancellableSleep(3500 + Math.floor(Math.random() * 1500), manifest.serverRunId);
     }
 
     // Lưu các kết quả tra cứu mới vào IndexedDB kocCache
@@ -965,163 +1372,6 @@
         await localDb("saveCachedKocs", { creators: newlyResolvedForDb });
       } catch {}
     }
-  }
-
-  // Lọc sạch toàn bộ danh sách KOC trước khi chạy (Bulk Pre-filter & Clean Buffer)
-  async function runBulkPreFilterAndRechunk(manifest, shopId, region, controller) {
-    if (manifest.draft?.tuXuLyTrung || manifest.dryRunOnly) {
-      return;
-    }
-
-    const allChunks = await localDb("listChunks", { serverRunId: manifest.serverRunId });
-    if (!Array.isArray(allChunks) || !allChunks.length) return;
-
-    // 1. Thu thập toàn bộ KOC từ tất cả chunks
-    const allRecipients = [];
-    for (const c of allChunks) {
-      for (const r of (c.recipients || [])) {
-        allRecipients.push({ ...r });
-      }
-    }
-
-    if (allRecipients.length === 0) return;
-
-    emitLog(`[KOCVIP BULK PRE-FILTER] Bắt đầu kiểm tra OEC ID và lọc trùng cho toàn bộ ${allRecipients.length} KOC...`);
-
-    // 2. Tra cứu OEC ID hàng loạt với batch 100 handles
-    await resolveMissingOecIds(allRecipients, shopId, region, controller, manifest);
-
-    // 3. Tra cứu Sổ đen (Blacklist)
-    let blOecSet = new Set();
-    let blHandleSet = new Set();
-    try {
-      const blRes = await localDb("getBlacklist", { shopId });
-      const blList = Array.isArray(blRes?.list) ? blRes.list : (Array.isArray(blRes) ? blRes : []);
-      blOecSet = new Set(blList.map(b => String(b.creatorOecId || "").trim()).filter(Boolean));
-      blHandleSet = new Set(blList.map(b => String(b.handle || "").replace(/^@/, "").toLowerCase().trim()).filter(Boolean));
-    } catch {}
-
-    const validOecList = [];
-    const skippedList = [];
-
-    for (const r of allRecipients) {
-      const oec = String(r.creatorOecId || "").trim();
-      const h = String(r.handle || "").replace(/^@/, "").toLowerCase().trim();
-      if (!isOecIdValid(oec)) {
-        skippedList.push(recipientStatusPatch(r, "failed", "Không tìm thấy OEC ID TikTok"));
-      } else if (blOecSet.has(oec) || (h && blHandleSet.has(h))) {
-        skippedList.push(recipientStatusPatch(r, "skipped", "Tài khoản liên kết Shop (Sổ đen tự động loại trừ)"));
-      } else {
-        validOecList.push(r);
-      }
-    }
-
-    if (validOecList.length === 0) return;
-
-    // 4. Quét kiểm trùng hàng loạt theo lô lớn 100 KOC/lệnh
-    emitLog(`[KOCVIP BULK PRE-FILTER] Đang quét kiểm trùng siêu tốc cho ${validOecList.length} KOC qua TikTok (100 KOC/lệnh)...`);
-    const batchSize = 100;
-    const allConflictOecIds = new Set();
-    const conflictInfoMap = new Map();
-
-    for (let i = 0; i < validOecList.length; i += batchSize) {
-      if (controller?.cancelled) break;
-      const slice = validOecList.slice(i, i + batchSize);
-      const checkBody = buildConflictCheckBody(manifest.draft || {}, slice);
-
-      try {
-        const checkRes = await executeInPage({
-          method: "POST",
-          path: "/api/v1/oec/affiliate/seller/invitation_group/conflict_check",
-          shopId,
-          region,
-          body: checkBody,
-        });
-
-        const data = checkRes?.body?.data || {};
-        for (const item of (data.conflict_cids || [])) {
-          if (Array.isArray(item?.cids)) item.cids.forEach(cid => cid && allConflictOecIds.add(String(cid).trim()));
-          else if (item) allConflictOecIds.add(String(item).trim());
-        }
-        for (const group of (data.conflict_list || [])) {
-          const oldGroupName = group?.name || "";
-          for (const c of (group?.creator_id_list || [])) {
-            const oec = String(c?.base_info?.creator_oec_id || "").trim();
-            if (oec) {
-              allConflictOecIds.add(oec);
-              conflictInfoMap.set(oec, oldGroupName);
-            }
-          }
-        }
-      } catch (err) {
-        console.warn("[KOC VIP] Bulk pre-filter conflict check error:", err);
-      }
-
-      await Promise.resolve();
-      await cancellableSleep(150, manifest.serverRunId);
-    }
-
-    // 5. Phân tách KOC sạch 100% và KOC bị trùng
-    const cleanList = [];
-    for (const r of validOecList) {
-      const oec = String(r.creatorOecId || "").trim();
-      if (allConflictOecIds.has(oec)) {
-        const oldName = conflictInfoMap.get(oec);
-        const desc = oldName ? `Trùng nhóm "${oldName}"` : "Đang có lời mời hiệu lực tại nhóm khác";
-        skippedList.push(recipientStatusPatch(r, "skipped", `${desc} (Tự động loại trừ do trùng)`));
-      } else {
-        cleanList.push({ ...r, status: "local_pending", daKiemSach: true });
-      }
-    }
-
-    emitLog(`[KOCVIP BULK PRE-FILTER HOÀN TẤT] Quét xong ${allRecipients.length} KOC: Có ${cleanList.length} KOC SẠCH 100% sẵn sàng tạo nhóm, ${skippedList.length} KOC bị trùng/lỗi tự động bỏ qua!`);
-
-    // 6. Gom toàn bộ KOC sạch thành các nhóm 50 KOC chuẩn xác
-    const newChunks = [];
-    const baseGroupName = (manifest.draft?.title || "KOCVIP").replace(/_N\d+$/i, "");
-    let groupIndex = 1;
-    const CHUNK_CAP = 50;
-
-    for (let i = 0; i < cleanList.length; i += CHUNK_CAP) {
-      const slice = cleanList.slice(i, i + CHUNK_CAP);
-      const matchedOriginalChunk = allChunks[groupIndex - 1];
-      const chunkGroupName = matchedOriginalChunk?.groupName || (cleanList.length > CHUNK_CAP ? `${baseGroupName}_${String(groupIndex).padStart(3, "0")}` : baseGroupName);
-      newChunks.push({
-        chunkId: `${manifest.serverRunId}_c${groupIndex}`,
-        serverRunId: manifest.serverRunId,
-        shopId,
-        groupName: chunkGroupName,
-        capacity: CHUNK_CAP,
-        status: "local_pending",
-        isPreFiltered: true,
-        recipients: slice,
-        updatedAt: new Date().toISOString(),
-      });
-      groupIndex++;
-    }
-
-    // Lưu chunk chứa các KOC đã bị trùng/loại trừ (status: settled)
-    if (skippedList.length > 0) {
-      newChunks.push({
-        chunkId: `${manifest.serverRunId}_skipped`,
-        serverRunId: manifest.serverRunId,
-        shopId,
-        groupName: `${baseGroupName}_BỏQua`,
-        capacity: skippedList.length,
-        status: "settled",
-        isPreFiltered: true,
-        recipients: skippedList,
-        updatedAt: new Date().toISOString(),
-      });
-    }
-
-    // Cập nhật lại IndexedDB với danh sách Chunks mới đã lọc sạch
-    for (const c of newChunks) {
-      await localDb("saveChunk", { manifest, chunk: c, patch: c });
-    }
-
-    manifest.chunks = newChunks;
-    await syncProgressNow(manifest);
   }
 
   // Thực thi 1 Chunk KOC
@@ -1137,10 +1387,10 @@
     let nhipLenhCuoi = 0;
 
     const callTikTok = async (req, maxRetries = 3, isFastRetry = false) => {
-      // Các API chỉ đọc (conflict_check, import_check) chỉ nghỉ ngắn 350ms, không nghỉ 7.5s
+      // Các API kiểm tra (conflict_check, import_check) nghỉ an toàn 1500ms, API tạo nhóm nghỉ theo safeDelayMs
       const isReadOnly = isFastRetry || req?.path?.includes("conflict_check") || req?.path?.includes("import_check") || req?.path?.includes("get_creator_info");
-      const targetDelay = isReadOnly ? 350 : NHIP_TOI_THIEU_MS;
-      const targetJitter = isReadOnly ? 100 : JITTER_MS;
+      const targetDelay = isReadOnly ? 1500 : NHIP_TOI_THIEU_MS;
+      const targetJitter = isReadOnly ? 500 : JITTER_MS;
 
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         if (controller?.cancelled) {
@@ -1165,9 +1415,9 @@
             const delay = targetDelay - cachLan + Math.floor(Math.random() * targetJitter);
             await cancellableSleep(delay, manifest.serverRunId);
           } else if (!isFastRetry) {
-            await cancellableSleep(Math.floor(Math.random() * 500) + 300, manifest.serverRunId);
+            await cancellableSleep(Math.floor(Math.random() * 800) + 700, manifest.serverRunId);
           } else {
-            await cancellableSleep(150, manifest.serverRunId);
+            await cancellableSleep(300, manifest.serverRunId);
           }
         }
         nhipLenhCuoi = Date.now();
@@ -1177,10 +1427,17 @@
           res = await executeInPage(req);
         } catch (err) {
           if (controller?.cancelled) throw err;
-          if (attempt < maxRetries && (isCaptchaPresentOnPage() || err.message?.includes("Captcha"))) {
-            const capRes = await waitForCaptchaResolution(controller, manifest);
-            if (controller?.cancelled || capRes?.cancelled) throw err;
-            continue;
+          if (attempt < maxRetries) {
+            if (isCaptchaPresentOnPage() || err.message?.includes("Captcha")) {
+              const capRes = await waitForCaptchaResolution(controller, manifest);
+              if (controller?.cancelled || capRes?.cancelled) throw err;
+              continue;
+            }
+            if (err.message?.includes("không phản hồi") || err.message?.includes("timed out") || err.message?.includes("Failed to fetch")) {
+              emitLog(`[KOCVIP API] Mạng hoặc máy chủ TikTok phản hồi chậm (${err.message}), đang tự động thử lại lần ${attempt + 1}/${maxRetries}...`);
+              await cancellableSleep(2000, manifest.serverRunId);
+              continue;
+            }
           }
           throw err;
         }
@@ -1275,13 +1532,15 @@
     }
 
     // 2. Conflict Check (Kiểm trùng)
-    if (chunk.isPreFiltered) {
-      emitLog(`[KOCVIP] Chunk ${chunk.chunkId} (${chunk.groupName}): Đã được lọc sạch 100% KOC qua Bulk Pre-Filter -> Gửi lệnh tạo nhóm ngay!`);
-    } else {
-      const conflictCheckBody = buildConflictCheckBody(manifest.draft || {}, pending);
-      let conflictIds = new Set();
-      const conflictInfoMap = new Map(); // oecId -> { oldGroupId, oldGroupName, userName, nickName }
+    const eligibilityKey = invitationEligibilityFingerprint(manifest.draft || {}, shopId, region);
+    const isFingerprintMatch = String(manifest.draft?.kiemSachFingerprint || "") === String(eligibilityKey);
+    const sachDaBiet = new Set((isFingerprintMatch ? (manifest.draft?.idSachDaBiet || []) : []).map(String));
+    const allKnownClean = pending.length > 0 && pending.every(r => sachDaBiet.has(String(r.creatorOecId || "")) || sachDaBiet.has(String(r.creatorId || "")));
+    const shouldSkipConflictCheck = Boolean(manifest.skipConflictCheck || manifest.draft?.skipConflictCheck || allKnownClean);
 
+    if (shouldSkipConflictCheck) {
+      emitLog(`[KOCVIP] Chunk ${chunk.chunkId}: Toàn bộ KOC đã được kiểm tra sạch trước đó (khớp cấu hình) -> Bỏ qua conflict_check, tiến thẳng vào tạo nhóm.`);
+    } else {
       try {
         emitLog(`[KOCVIP API] Đang gọi conflict_check cho ${pending.length} KOC...`);
       const checkRes = await callTikTok({
@@ -1338,6 +1597,7 @@
     } catch (err) {
       emitLog(`[KOCVIP API LỖI] conflict_check ngoại lệ: ${err.message}`, true);
     }
+  }
 
     // 2b. Xử lý Chế độ Kiểm trùng nhanh (dryRunOnly)
     if (manifest.dryRunOnly) {
@@ -1574,7 +1834,6 @@
 
       await cancellableSleep(1500, manifest.serverRunId);
     }
-  }
 
     if (!pending.length) {
       emitLog(`[KOCVIP] Chunk ${chunk.chunkId}: Toàn bộ KOC đều bị trùng (đã loại trừ) hoặc không có KOC hợp lệ. Hoàn tất chunk an toàn.`);
@@ -1600,6 +1859,57 @@
     // 4. Tạo nhóm lời mời (Create Invitation Group - TUYỆT ĐỐI KHÔNG GỌI KHI KIỂM TRÙNG)
     if (manifest.dryRunOnly) {
       return { state: "settled" };
+    }
+
+    // 3b. [TIẾT KIỆM TRẦN 200 NHÓM/NGÀY] Tái sử dụng nhóm cũ khớp sản phẩm còn slot trống (< 50 KOC)
+    const chienLuocNhetDotCu = Boolean(manifest.draft?.chienLuocNhetDotCu);
+    if (chienLuocNhetDotCu && pending.length > 0) {
+      try {
+        const nhomCuConCho = await timNhomCuKhopSanPham(manifest, shopId, region, callTikTok, controller);
+        if (nhomCuConCho.length > 0) {
+          emitLog(`[KOCVIP TIẾT KIỆM TRẦN] Tìm thấy ${nhomCuConCho.length} nhóm cũ khớp sản phẩm còn chỗ. Bắt đầu nhét KOC...`);
+          
+          for (const nhom of nhomCuConCho) {
+            if (!pending.length || controller?.cancelled) break;
+            if (nhom.choTrong <= 0) continue;
+
+            const soKocLay = Math.min(pending.length, nhom.choTrong);
+            const kocsDeNhet = pending.slice(0, soKocLay);
+
+            const nhetRes = await nhetKocVaoNhomCu(nhom, kocsDeNhet, manifest, shopId, region, callTikTok, controller);
+            if (nhetRes.success && nhetRes.addedCount > 0) {
+              const idsDaNhet = new Set(kocsDeNhet.slice(0, nhetRes.addedCount).map(k => String(k.creatorOecId || k.creatorId)));
+              
+              recipients = recipients.map(r => {
+                const oid = String(r.creatorOecId || r.creatorId || "");
+                if (idsDaNhet.has(oid)) {
+                  return {
+                    ...recipientStatusPatch(r, "sent", `Đã nhét vào nhóm cũ "${nhom.name}" (Tiết kiệm trần 200 nhóm/ngày)`),
+                    groupId: nhom.id,
+                  };
+                }
+                return r;
+              });
+
+              pending = recipients.filter(r => !["sent", "failed", "skipped"].includes(r.status));
+              await localDb("saveChunk", { manifest, chunk, patch: { recipients } });
+              await syncProgressNow(manifest);
+              await cancellableSleep(1200, manifest.serverRunId);
+            }
+          }
+
+          if (!pending.length) {
+            emitLog(`[KOCVIP TIẾT KIỆM TRẦN] 🎉 Toàn bộ ${chunk.recipients?.length || 0} KOC trong chunk ${chunk.chunkId} đã được nhét vào nhóm cũ còn chỗ! KHÔNG tốn quota 200 nhóm/ngày.`);
+            await localDb("saveChunk", { manifest, chunk, patch: { status: "sent", recipients } });
+            await syncProgressNow(manifest);
+            return { state: "sent" };
+          } else {
+            emitLog(`[KOCVIP TIẾT KIỆM TRẦN] Đã nhét hết các slot nhóm cũ. Còn lại ${pending.length} KOC sạch sẽ được tạo nhóm mới.`);
+          }
+        }
+      } catch (eNhet) {
+        emitLog(`[KOCVIP TIẾT KIỆM TRẦN] Lỗi khi xử lý nhét đợt cũ: ${eNhet.message}`, true);
+      }
     }
 
     const tenNhom = tenNhomTheoLan(chunk.groupName, chunk.soNhomDaMo || 1);
@@ -1841,18 +2151,26 @@
     return { state: "sent", groupId };
   }
 
-  // Gửi tin nhắn Cooperation Chat sau khi mời
+  // Gửi tin nhắn Cooperation Chat sau khi mời (Chuẩn 2 tầng: Thẻ trước, Text sau)
   async function sendPostInviteChatMessages(manifest, chunks) {
     if (manifest.draft?.shareAfterInvite !== true) return;
     const shareMessage = String(manifest.draft?.shareMessage || manifest.draft?.message || "").trim();
+    emitLog(`[KOCVIP CHAT NATIVE] Bắt đầu tiến trình gửi tin nhắn Cooperation Chat 2 tầng cho các KOC đã mời thành công...`);
+
+    let totalSentChat = 0;
+    let totalFailedChat = 0;
+
     for (const chunk of chunks || []) {
       for (const r of chunk.recipients || []) {
         if (r.status !== "sent" || r.shareStatus === "sent") continue;
         const creatorId = String(r.creatorOecId || "").trim();
         const groupId = String(r.groupId || chunk.groupId || "").trim();
+        const handle = r.handle ? `@${r.handle}` : (r.nickname || creatorId);
+
         if (!/^\d{8,}$/.test(creatorId) || !groupId) continue;
 
         try {
+          emitLog(`[KOCVIP CHAT] Đang gửi Cooperation Chat (Thẻ lời mời + Lời nhắn) tới ${handle}...`);
           const clientMessageId = `kocvip_chat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           const res = await executeInPage({
             operation: "sendTikTokIm",
@@ -1864,14 +2182,28 @@
             shopId: manifest.shopId,
             shopRegion: manifest.region || "VN",
           });
-          r.shareStatus = res?.body?.sent ? "sent" : "failed";
-        } catch {
+
+          if (res?.body?.sent) {
+            r.shareStatus = "sent";
+            totalSentChat++;
+            emitLog(`[KOCVIP CHAT] ✅ Đã gửi trọn vẹn thẻ lời mời và tin nhắn tới ${handle}!`);
+          } else {
+            r.shareStatus = "failed";
+            totalFailedChat++;
+            const reason = res?.body?.message || (res?.body?.cardSent === false ? "Gửi thẻ thất bại" : "Lỗi gửi tin");
+            emitLog(`[KOCVIP CHAT ⚠️] Gửi tin tới ${handle} không thành công: ${reason}`, true);
+          }
+        } catch (errChat) {
           r.shareStatus = "failed";
+          totalFailedChat++;
+          emitLog(`[KOCVIP CHAT ⚠️] Lỗi ngoại lệ khi gửi tin tới ${handle}: ${errChat.message}`, true);
         }
-        await sleep(600);
+        await cancellableSleep(800 + Math.floor(Math.random() * 400), manifest.serverRunId);
       }
       await localDb("saveChunk", { manifest, chunk, patch: { recipients: chunk.recipients } });
     }
+
+    emitLog(`[KOCVIP CHAT] Hoàn tất gửi tin nhắn: Thành công ${totalSentChat}, Thất bại/Bỏ qua ${totalFailedChat}.`);
   }
 
   // Luồng thực thi toàn bộ Đợt Mời (Run)
@@ -1955,16 +2287,6 @@
           }
         }
       } catch {}
-
-      // CHẠY BULK PRE-FILTER: Lọc trùng siêu tốc 100 KOC/lệnh và gom nhóm sạch 50 KOC/nhóm
-      if (!manifest.draft?.tuXuLyTrung && !manifest.dryRunOnly) {
-        try {
-          await runBulkPreFilterAndRechunk(manifest, shopId, region, controller);
-          chunks = await localDb("listChunks", { serverRunId: manifest.serverRunId });
-        } catch (err) {
-          console.warn("[KOC VIP] Lỗi chạy bulk pre-filter:", err);
-        }
-      }
 
       const totalRecipients = chunks.reduce((acc, c) => acc + (c.recipients?.length || 0), 0);
       emitLog(`[KOCVIP] Tổng số recipient trên tất cả chunk: ${totalRecipients} KOC.`);
@@ -2100,13 +2422,21 @@
           return aIsTail ? 1 : -1;
         });
 
-        // ✅ Độ trễ an toàn giữa các chiến dịch (camp/chunk) mời KOC để chống bị TikTok quét
+        // ✅ Nghỉ giữa hai nhóm: tôn trọng cấu hình "Cách xử lý lời mời" nếu người dùng đặt
         if (pending.length && !controller.cancelled && !manifest.dryRunOnly) {
-          const safeDelay = Math.max(3000, Number(manifest.safeDelayMs || 7500));
-          const jitter = Math.floor(Math.random() * (safeDelay * 0.4));
-          const totalDelayMs = safeDelay + jitter;
-          emitLog(`[KOCVIP] ⏳ Nghỉ ngơi ${(totalDelayMs / 1000).toFixed(1)}s trước khi tạo chiến dịch tiếp theo để tránh bị quét TikTok...`);
-          await cancellableSleep(totalDelayMs, manifest.serverRunId);
+          const userNghiGiay = Number(manifest.draft?.chienLuocNghiGiay ?? -1);
+          let totalDelayMs = 0;
+          if (userNghiGiay >= 0) {
+            totalDelayMs = userNghiGiay * 1000;
+          } else {
+            const safeDelay = Math.max(3000, Number(manifest.safeDelayMs || 7500));
+            const jitter = Math.floor(Math.random() * (safeDelay * 0.4));
+            totalDelayMs = safeDelay + jitter;
+          }
+          if (totalDelayMs > 0) {
+            emitLog(`[KOCVIP] ⏳ Nghỉ ngơi ${(totalDelayMs / 1000).toFixed(1)}s trước khi tạo nhóm tiếp theo...`);
+            await cancellableSleep(totalDelayMs, manifest.serverRunId);
+          }
         }
       }
 
@@ -2239,6 +2569,58 @@
       return false;
     }
 
+    // Quét trùng độc lập siêu tốc (Fast-Sweep)
+    if (type === "KOCVIP_QUET_TRUNG_DOC_LAP") {
+      quetTrungDocLap(payload, tienDo => {
+        try { chrome.runtime.sendMessage({ type: "KOCVIP_QUET_TRUNG_TIEN_DO", payload: tienDo }); } catch {}
+      })
+        .then(kq => {
+          try { chrome.runtime.sendMessage({ type: "KOCVIP_QUET_TRUNG_XONG", payload: kq }); } catch {}
+          sendResponse({ success: true, data: kq });
+        })
+        .catch(err => {
+          try { chrome.runtime.sendMessage({ type: "KOCVIP_QUET_TRUNG_XONG", payload: { loi: String(err?.message || err) } }); } catch {}
+          sendResponse({ success: false, error: String(err?.message || err) });
+        });
+      return true;
+    }
+
+    if (type === "KOCVIP_QUET_TRUNG_CANCEL") {
+      isQuetTrungCancelled = true;
+      sendResponse({ success: true });
+      return false;
+    }
+
+    if (type === "KOCVIP_EXECUTE_PAGE") {
+      (async () => {
+        try {
+          const res = await executeInPage(payload);
+          sendResponse({ success: true, data: res?.body?.data || res?.body || res });
+        } catch (e) {
+          sendResponse({ success: false, error: e.message });
+        }
+      })();
+      return true;
+    }
+
+    if (type === "KOCVIP_CALL_TIKTOK_API") {
+      (async () => {
+        try {
+          const res = await executeInPage({
+            method: payload?.method || "POST",
+            path: payload?.endpoint,
+            query: payload?.query || {},
+            body: payload?.body || {},
+          });
+          const body = res?.body || res;
+          sendResponse({ success: true, result: body, ok: res?.ok });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
     if (type === "KOCVIP_EXECUTE_TIKTOK_PRODUCT_LIST") {
       (async () => {
         const page = Number(payload.page || payload.page_number || payload.cur_page || 1);
@@ -2358,8 +2740,7 @@
         position: fixed;
         inset: 0;
         z-index: 2147483646;
-        background: rgba(15, 23, 42, 0.65);
-        backdrop-filter: blur(4px);
+        background: rgba(15, 23, 42, 0.72);
         display: none;
         align-items: center;
         justify-content: center;
@@ -2379,7 +2760,7 @@
           border: 0;
           border-radius: 0;
           box-shadow: none;
-          background: #FFFFFF;
+          background: #F8F7FC;
           overflow: hidden;
         `;
       } else {
@@ -2389,7 +2770,7 @@
           border: 0;
           border-radius: 14px;
           box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.45);
-          background: #FFFFFF;
+          background: #F8F7FC;
           overflow: hidden;
         `;
       }
@@ -2405,25 +2786,37 @@
       });
     }
 
-    // 2. Tạo Floating Action Button (FAB) hình tròn với viền hồng hào quang (Minibar)
-    if (!document.getElementById("kocvip-inpage-fab")) {
-      const fab = document.createElement("div");
-      fab.id = "kocvip-inpage-fab";
-      fab.title = "Mở Mời hàng loạt KOC VIP";
+    // Dọn dẹp DOM & LocalStorage cũ nếu còn sót lại từ bản trước
+    const oldStonkFab = document.getElementById("kocvip-inpage-fab-stonk");
+    if (oldStonkFab) oldStonkFab.remove();
+    try {
+      localStorage.removeItem("kocvip_last_view_type");
+      localStorage.removeItem("kocvip_pending_bridge_kocs");
+    } catch {}
 
-      const rocketImgUrl = safeGetURL("icons/icon128.png");
+    // Nút tròn nổi Mascot Chú Gà (Mời KOC VIP) trên trang TikTok Shop
+    let fab = document.getElementById("kocvip-inpage-fab");
+
+    const savedTop = localStorage.getItem("kocvip_fab_top") || "40%";
+    const baseTopPx = savedTop.endsWith("%") ? Math.round((window.innerHeight * parseFloat(savedTop)) / 100) : (parseInt(savedTop, 10) || 240);
+
+    // ── NÚT TRÒN: CHÚ GÀ MASCOT (MỜI KOC VIP) ──
+    if (!fab) {
+      fab = document.createElement("div");
+      fab.id = "kocvip-inpage-fab";
+      fab.title = "Mời hàng loạt KOC VIP";
+
+      const chickenImgUrl = safeGetURL("icons/icon128.png");
       fab.innerHTML = `
-        <div class="kocvip-fab-inner">
-          <img src="${rocketImgUrl}" alt="KOC VIP" draggable="false" />
+        <div class="kocvip-fab-inner" style="width:48px;height:48px;border-radius:50%;overflow:hidden;background:#fff;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:inset 0 0 4px rgba(0,0,0,0.15);pointer-events:none;">
+          <img src="${chickenImgUrl}" alt="KOC VIP" draggable="false" style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;" />
         </div>
       `;
 
-      const savedTop = localStorage.getItem("kocvip_fab_top") || "40%";
-
       fab.style.cssText = `
         position: fixed !important;
-        right: 4px !important;
-        top: ${savedTop} !important;
+        right: 6px !important;
+        top: ${baseTopPx}px !important;
         width: 58px !important;
         height: 58px !important;
         border-radius: 50% !important;
@@ -2441,34 +2834,6 @@
         box-sizing: border-box !important;
       `;
 
-      const inner = fab.querySelector(".kocvip-fab-inner");
-      if (inner) {
-        inner.style.cssText = `
-          width: 48px !important;
-          height: 48px !important;
-          border-radius: 50% !important;
-          overflow: hidden !important;
-          background: #ffffff !important;
-          display: flex !important;
-          align-items: center !important;
-          justify-content: center !important;
-          border: 2px solid #ffffff !important;
-          box-shadow: inset 0 0 4px rgba(0,0,0,0.15) !important;
-          pointer-events: none !important;
-        `;
-        const img = inner.querySelector("img");
-        if (img) {
-          img.style.cssText = `
-            width: 100% !important;
-            height: 100% !important;
-            object-fit: cover !important;
-            display: block !important;
-            pointer-events: none !important;
-          `;
-        }
-      }
-
-      // Hiệu ứng hover
       fab.onmouseenter = () => {
         fab.style.transform = "scale(1.12) translateX(-2px)";
         fab.style.boxShadow = "0 0 24px 8px rgba(244, 63, 94, 0.75), 0 0 40px 14px rgba(236, 72, 153, 0.5), 0 6px 18px rgba(0, 0, 0, 0.3)";
@@ -2478,64 +2843,58 @@
         fab.style.boxShadow = "0 0 18px 5px rgba(244, 63, 94, 0.55), 0 0 32px 10px rgba(236, 72, 153, 0.35), 0 4px 14px rgba(0, 0, 0, 0.25)";
       };
 
-      // Kéo thả & Click mở Modal (Chuẩn xác, chống nuốt click trên Trackpad/Mouse)
-      let isMouseDown = false;
-      let startX = 0;
-      let startY = 0;
-      let initialTop = 0;
-      let hasDragged = false;
-      let dragStartTime = 0;
-
-      fab.addEventListener("mousedown", (e) => {
-        if (e.button !== 0) return;
-        isMouseDown = true;
-        hasDragged = false;
-        dragStartTime = Date.now();
-        startX = e.clientX;
-        startY = e.clientY;
-        const rect = fab.getBoundingClientRect();
-        initialTop = rect.top;
-        fab.style.transition = "none";
-      });
-
-      window.addEventListener("mousemove", (e) => {
-        if (!isMouseDown) return;
-        const deltaX = e.clientX - startX;
-        const deltaY = e.clientY - startY;
-        // Chỉ kích hoạt kéo khi chuột dịch chuyển hơn 12px và giữ trên 120ms
-        if (Math.hypot(deltaX, deltaY) > 12 && (Date.now() - dragStartTime > 120)) {
-          hasDragged = true;
-          fab.style.cursor = "grabbing";
-          const newTop = Math.max(10, Math.min(window.innerHeight - 70, initialTop + deltaY));
-          fab.style.top = `${newTop}px`;
-        }
-      });
-
-      window.addEventListener("mouseup", () => {
-        if (!isMouseDown) return;
-        isMouseDown = false;
-        fab.style.cursor = "pointer";
-        fab.style.transition = "transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s ease";
-        if (hasDragged) {
-          try {
-            localStorage.setItem("kocvip_fab_top", fab.style.top);
-          } catch {}
-        }
-      });
-
-      // Bắt sự kiện click trực tiếp (Native Click)
-      fab.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (hasDragged) {
-          hasDragged = false;
-          return;
-        }
-        toggleModal();
-      });
-
       (document.body || document.documentElement).appendChild(fab);
     }
+
+    // ── KÉO THẢ VÀ CLICK NÚT TRÒN ──
+    let isMouseDown = false;
+    let startY = 0;
+    let initialTop = 0;
+    let hasDragged = false;
+    let dragStartTime = 0;
+
+    function handleDragStart(e) {
+      if (e.button !== 0) return;
+      isMouseDown = true;
+      hasDragged = false;
+      dragStartTime = Date.now();
+      startY = e.clientY;
+      initialTop = parseInt(fab.style.top, 10) || baseTopPx;
+      fab.style.transition = "none";
+    }
+
+    fab.addEventListener("mousedown", handleDragStart);
+
+    window.addEventListener("mousemove", (e) => {
+      if (!isMouseDown) return;
+      const deltaY = e.clientY - startY;
+      if (Math.abs(deltaY) > 6 && (Date.now() - dragStartTime > 80)) {
+        hasDragged = true;
+        fab.style.cursor = "grabbing";
+        const newTop = Math.max(10, Math.min(window.innerHeight - 140, initialTop + deltaY));
+        fab.style.top = `${newTop}px`;
+      }
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (!isMouseDown) return;
+      isMouseDown = false;
+      fab.style.cursor = "pointer";
+      fab.style.transition = "transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s ease";
+      if (hasDragged) {
+        try {
+          localStorage.setItem("kocvip_fab_top", `${parseInt(fab.style.top, 10)}px`);
+        } catch {}
+      }
+    });
+
+    // Bấm Nút ➔ Mở Form Mời KOC VIP
+    fab.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (hasDragged) { hasDragged = false; return; }
+      toggleModal();
+    });
   }
 
   // Phóng to toàn màn hình TikTok hoặc thu nhỏ về kích thước chuẩn
@@ -2563,9 +2922,20 @@
     }
   }
 
-  // Lắng nghe đóng / thu nhỏ / phóng to / hủy từ bên trong iframe
+  // Lắng nghe đóng / thu nhỏ / phóng to / hủy / chuyển đổi từ bên trong iframe
   window.addEventListener("message", (e) => {
-    if (e.data?.type === "KOCVIP_CLOSE_OVERLAY" || e.data?.type === "KOCVIP_MINIMIZE_OVERLAY") {
+    if (e.data?.type === "KOCVIP_DIRECT_API_REQUEST" && e.data.requestId && e.data.payload) {
+      const { requestId, payload } = e.data;
+      const iframeWin = overlayIframe?.contentWindow;
+      executeInPage(payload)
+        .then(res => {
+          const data = res?.body?.data || res?.body || res;
+          iframeWin?.postMessage({ type: "KOCVIP_DIRECT_API_RESPONSE", requestId, data }, "*");
+        })
+        .catch(err => {
+          iframeWin?.postMessage({ type: "KOCVIP_DIRECT_API_RESPONSE", requestId, error: String(err?.message || err) }, "*");
+        });
+    } else if (e.data?.type === "KOCVIP_CLOSE_OVERLAY" || e.data?.type === "KOCVIP_MINIMIZE_OVERLAY") {
       hideModal();
     } else if (e.data?.type === "KOCVIP_TOGGLE_MAXIMIZE") {
       toggleMaximize(e.data.isMaximized);
@@ -3100,6 +3470,7 @@
       const isCurrentlyRunning = currentActiveRun && !currentActiveRun.completed &&
         currentActiveRun.status !== "completed" && currentActiveRun.status !== "cancelled" && currentActiveRun.status !== "failed";
       const runId = targetRunId || (isCurrentlyRunning ? currentActiveRun.serverRunId : null);
+
       const targetUrl = safeGetURL(runId ? `ui/index.html?runId=${encodeURIComponent(runId)}` : "ui/index.html");
 
       const sendOpenRunMsg = () => {
@@ -3120,7 +3491,7 @@
         const needsReload = !overlayIframe.src ||
           overlayIframe.src === "about:blank" ||
           (runId && !overlayIframe.src.includes(runId)) ||
-          (!runId && overlayIframe.src.includes("runId="));
+          (!runId && !overlayIframe.src.includes("ui/index.html"));
 
         if (needsReload) {
           overlayIframe.onload = () => {
@@ -3135,6 +3506,14 @@
           sendOpenRunMsg();
           setTimeout(sendOpenRunMsg, 100);
           setTimeout(sendOpenRunMsg, 300);
+        } else {
+          try {
+            const { shopId: cShopId } = getShopContext();
+            overlayIframe.contentWindow.postMessage({
+              type: "KOCVIP_TAB_FOCUSED_OR_SHOWN",
+              shopId: cShopId,
+            }, "*");
+          } catch {}
         }
       }
       if (runId) {
@@ -3165,12 +3544,12 @@
     }
   }
 
-  function toggleModal() {
+  function toggleModal(targetRunId) {
     initInPageOverlay();
     if (overlayHost && overlayHost.style.display === "flex") {
       hideModal();
     } else {
-      showModal();
+      showModal(targetRunId);
     }
   }
 
