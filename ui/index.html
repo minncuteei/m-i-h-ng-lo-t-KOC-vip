@@ -17,6 +17,9 @@
         <p id="inviteLimitHint">Kiểm tra an toàn trước khi gửi. Mỗi lời mời dùng 50 KOC và tối đa 100 sản phẩm.</p>
       </div>
       <div class="heading-actions">
+        <button class="primary-button-sm nav-switch-btn" type="button" id="btnOpenTapTspModal" title="Chuyển sang chế độ Đăng ký hàng loạt chiến dịch TAP/TSP">
+          <span>🤝 Đăng ký TAP/TSP</span>
+        </button>
         <button class="icon-button" type="button" id="btnMaximize" title="Phóng to toàn màn hình">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
@@ -36,21 +39,21 @@
       <button type="button" id="btnOpenKocPool" class="chip-btn">
         📋 Nhập KOC
       </button>
+      <button type="button" id="btnOpenServerHubModal" class="chip-btn"
+        style="background: #f1f5f9; color: #1e293b; font-weight: 600; border: 1px solid #cbd5e1; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;"
+        title="Nạp KOC tự động từ kho Server Hub 109.000+ KOC (Lọc theo ngành & kiểm trùng tuyệt đối)">
+        ☁️ Nạp từ Server Hub
+      </button>
       <button type="button" id="btnOpenHistory" class="chip-btn"
         title="Xem lịch sử các đợt mời trước đó & xuất file đối chiếu" style="font-weight: 600;">
         📜 Lịch sử mời (<span id="historyCountBadge">0</span>)
-      </button>
-      <button type="button" id="btnOpenTapTspModal" class="chip-btn"
-        style="background: linear-gradient(135deg, #059669, #10B981); color: #fff; font-weight: 700; border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; box-shadow: 0 2px 6px rgba(16,185,129,0.3);"
-        title="Chuyển sang chế độ Đăng ký hàng loạt chiến dịch TAP/TSP">
-        🤝 Đăng ký TAP/TSP
       </button>
       <div id="tabStatusBadge" class="status-badge checking" title="Bấm để đồng bộ lại Shop này" style="cursor: pointer;">
         <span class="dot"></span>
         <span class="text">Đang dò tab TikTok...</span>
         <button type="button" id="btnSyncShopManual" title="Bấm để đồng bộ lại theo Shop hiện tại" style="background:none;border:none;cursor:pointer;padding:0 2px;margin-left:5px;font-size:13px;display:inline-flex;align-items:center;line-height:1;opacity:0.85;transition:transform 0.3s ease;">🔄</button>
       </div>
-      <span class="daily-limit-badge" id="dailyLimitBadge">Hạn mức 24h: 0/10.000 (0/200 nhóm)</span>
+      <span class="daily-count-badge" id="dailyCountBadge" title="Số lượng KOC và Nhóm đã mời thành công trong ngày hôm nay (tự động reset lúc 0h đêm)">📊 Hôm nay: 0 KOC (0 nhóm)</span>
     </div>
 
     <!-- Multi-Tab Smart Running Banner (Phương án 2: Khóa & Điều hướng thông minh) -->
@@ -110,6 +113,7 @@
           <button type="button" data-months="3">3 tháng</button>
           <button type="button" data-months="6">6 tháng</button>
           <button type="button" data-months="12">1 năm</button>
+          <button type="button" data-permanent="true" id="btnPermanentDate" style="font-weight:700;color:#059669;background:#ecfdf5;border:1px solid #a7f3d0;" title="Thời hạn tối đa không giới hạn">♾️ Vĩnh viễn</button>
         </div>
 
         <!-- Hoa hồng -->
@@ -120,12 +124,39 @@
           </label>
           <label>
             <span>Ads (%)</span>
-            <input type="number" id="inputAdsCommission" value="2" min="0" max="99">
+            <input type="number" id="inputAdsCommission" value="3" min="0" max="99">
           </label>
-          <label class="inline-check" style="margin-bottom: 6px;">
-            <input type="checkbox" id="chkShareAfter">
-            <span>Gửi tin sau mời</span>
-          </label>
+        </div>
+
+        <!-- Tùy chọn gửi tin Cooperation Chat 2 tầng & Bộ lọc KOC VIP -->
+        <div class="chat-options-card" style="margin-top: 8px; margin-bottom: 10px; padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <span style="font-size: 12px; font-weight: 600; color: #334155; display: flex; align-items: center; gap: 5px;">
+              <span>💬 Gửi tin Cooperation Chat:</span>
+            </span>
+            <button type="button" id="btnOpenKocChatTable" class="chip-filter-btn" style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; border-radius: 6px; padding: 3px 9px; font-size: 11.5px; cursor: pointer; font-weight: 600; display: inline-flex; align-items: center; gap: 5px;" title="Mở bảng tổng KOC để lọc theo GMV/Follower và chọn KOC VIP gửi tin">
+              <span>🎯 Lọc KOC nhắn tin</span>
+              <strong id="badgeVipChatCount" style="background: #e2e8f0; color: #1e293b; border-radius: 10px; padding: 0 6px; font-size: 11px;">Tất cả</strong>
+            </button>
+          </div>
+          
+          <div style="display: flex; gap: 14px; align-items: center; flex-wrap: wrap;">
+            <label class="inline-check" style="margin: 0; font-size: 12px; font-weight: 500; color: #334155; cursor: pointer;" title="Tầng 1: Gửi thẻ Native Card (ảnh sản phẩm + nút nhận mẫu)">
+              <input type="checkbox" id="chkShareCard">
+              <span>🏷️ Gửi thẻ mẫu TikTok</span>
+            </label>
+            <label class="inline-check" style="margin: 0; font-size: 12px; font-weight: 500; color: #334155; cursor: pointer;" title="Tầng 2: Gửi kèm tin nhắn văn bản chào hỏi cá nhân hóa và Zalo hỗ trợ">
+              <input type="checkbox" id="chkShareText">
+              <span>💬 Gửi kèm tin nhắn text</span>
+            </label>
+            <!-- Ẩn chkShareAfter để tương thích ngược, mặc định không tick ép buộc -->
+            <input type="checkbox" id="chkShareAfter" style="display: none;">
+          </div>
+
+          <div style="margin-top: 6px; font-size: 11px; color: #64748b; line-height: 1.35; display: flex; align-items: flex-start; gap: 4px;">
+            <span>🛡️</span>
+            <span><i>Lời mời gửi cho 100% KOC. Thẻ & Tin nhắn chỉ gửi riêng cho KOC VIP được tick để chống TikTok quét spam!</i></span>
+          </div>
         </div>
 
         <!-- Liên hệ -->
@@ -142,9 +173,15 @@
 
         <!-- Lời nhắn -->
         <label class="field-label">
-          <span>Nội dung lời mời</span>
-          <textarea id="inputMessage" rows="5"
-            placeholder="Chào {{creators_username}}, mình bên Shop phụ trách chiến dịch cho các sản phẩm của shop và thấy kênh bạn rất phù hợp. Mời bạn nhận mẫu + gắn giỏ kiếm hoa hồng nhé!">Chào {{creators_username}}, mình bên Shop phụ trách chiến dịch cho các sản phẩm của shop và thấy kênh bạn rất phù hợp. Mời bạn nhận mẫu + gắn giỏ kiếm hoa hồng nhé!</textarea>
+          <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-bottom: 5px;">
+            <span style="font-size: 13px; font-weight: 600; color: #334155;">Nội dung lời mời</span>
+            <button type="button" id="btnCycleMessageTemplate" class="chip-template-btn" title="Bấm để đổi sang mẫu lời mời khác">🔄 Đổi mẫu</button>
+          </div>
+          <div style="position: relative; width: 100%;">
+            <textarea id="inputMessage" rows="5" maxlength="500" style="width: 100%; box-sizing: border-box; padding-bottom: 22px;"
+              placeholder="Chào {{creators username}}, mình bên Shop phụ trách chiến dịch cho (CÁC SẢN PHẨM HOT CỦA SHOP) và thấy kênh bạn rất phù hợp. Mời bạn nhận mẫu + gắn giỏ kiếm hoa hồng nhé!">Chào {{creators username}}, mình bên Shop phụ trách chiến dịch cho (CÁC SẢN PHẨM HOT CỦA SHOP) và thấy kênh bạn rất phù hợp. Mời bạn nhận mẫu + gắn giỏ kiếm hoa hồng nhé!</textarea>
+            <span id="messageCharCount" style="position: absolute; right: 8px; bottom: 8px; font-size: 11px; color: #94a3b8; pointer-events: none; background: rgba(255,255,255,0.85); padding: 1px 4px; border-radius: 3px; font-variant-numeric: tabular-nums;">0/500</span>
+          </div>
         </label>
 
         <!-- Giải quyết KOC bị trùng lời mời -->
@@ -366,6 +403,9 @@
           <button type="button" id="btnExportKocExcel" class="secondary-button-sm"
             title="Xuất danh sách KOC đợt này ra file Excel (.xlsx)"
             style="background: #ecfdf5; border-color: #a7f3d0; color: #047857; font-weight: 600;">📊 Xuất Excel</button>
+          <button type="button" id="btnExportLogFile" class="secondary-button-sm"
+            title="Xuất nhật ký tiến trình đợt mời ra file văn bản (.txt)"
+            style="background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; font-weight: 600;">📄 Xuất file log</button>
           <button type="button" id="btnCopyKocText" class="secondary-button-sm" title="Sao chép danh sách KOC dạng text"
             style="font-weight: 600;">📋 Copy KOC</button>
           <button type="button" id="btnExportDebug" class="secondary-button-sm"
@@ -400,10 +440,6 @@
           <span class="label">Lỗi</span>
           <strong id="mFailed">0</strong>
         </div>
-        <div class="metric-box info">
-          <span class="label">Chờ reset 0h</span>
-          <strong id="mReset">0</strong>
-        </div>
       </div>
 
       <div class="progress-container">
@@ -423,9 +459,30 @@
         <ul id="execTopReasonsList" class="top-reasons-list"></ul>
       </div>
 
-      <div class="execution-log" id="execLogContent">
-        <div>[Khởi tạo] Hệ thống sẵn sàng...</div>
+      <!-- Dòng tiêu đề dóng cột 2 bên -->
+      <div class="exec-log-header-row">
+        <div class="exec-log-header-col success-col-header">
+          <span>🟢 MỜI THÀNH CÔNG (TẠO NHÓM & TIẾN ĐỘ)</span>
+          <span id="execSuccessCountBadge" class="log-badge-success">0 KOC</span>
+        </div>
+        <div class="exec-log-header-col fail-col-header">
+          <span>🔴 BỊ TRÙNG & LỖI</span>
+          <span id="execFailCountBadge" class="log-badge-danger">0 KOC</span>
+        </div>
       </div>
+
+      <!-- Khung hiển thị chia 2 cột dóng thẳng xuống -->
+      <div class="execution-log-split">
+        <div class="execution-log-col success-col" id="execLogSuccessCol">
+          <div class="log-line">[Khởi tạo] Hệ thống sẵn sàng...</div>
+        </div>
+        <div class="execution-log-divider"></div>
+        <div class="execution-log-col fail-col" id="execLogFailCol">
+          <div class="log-line-empty-success" id="execFailEmptyMsg">🎉 Đợt mời này không có KOC nào bị trùng hoặc lỗi</div>
+        </div>
+      </div>
+      <!-- Backward compatibility container -->
+      <div id="execLogContent" style="display: none;"></div>
     </div>
   </div>
 
@@ -723,6 +780,200 @@
 
       <div class="custom-modal-footer" style="padding: 12px 20px; border-top: 1px solid #f1f5f9; display: flex; justify-content: flex-end; gap: 8px; background: #fafafa;">
         <button type="button" id="btnSaveAdvancedSettings" class="primary-button" style="padding: 7px 18px; font-size: 13px; font-weight: 600;">Lưu cài đặt</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Nạp KOC từ Server Hub (109.000+ KOC Sạch) -->
+  <div id="serverHubModal" class="custom-modal-overlay" hidden>
+    <div class="custom-modal-backdrop" id="serverHubBackdrop"></div>
+    <div class="custom-modal-card" style="max-width: 540px;">
+      <div class="custom-modal-header">
+        <div class="custom-modal-icon-badge" style="background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%); border-color: #bfdbfe; color: #2563eb; font-size: 22px;">
+          ☁️
+        </div>
+        <div class="custom-modal-header-text">
+          <h3 style="font-size: 16.5px; font-weight: 700; color: #0f172a;">Nạp KOC từ Server Hub</h3>
+          <p style="font-size: 12.5px; color: #64748b; margin-top: 2px;">Kho dữ liệu 109.000+ KOC • Tự động lọc sạch theo Shop</p>
+        </div>
+        <button type="button" class="custom-modal-close-btn" id="btnCloseServerHubModal" title="Đóng">✕</button>
+      </div>
+
+      <div class="custom-modal-body" style="padding: 18px 22px; display: flex; flex-direction: column; gap: 14px;">
+        <!-- Thông tin Shop nhận KOC -->
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between;">
+          <div>
+            <div style="font-size: 11px; font-weight: 600; color: #64748b; text-transform: uppercase;">Shop hiện tại</div>
+            <div id="hubCurrentShopText" style="font-size: 13.5px; font-weight: 700; color: #0f172a; margin-top: 2px;">Đang dò Shop...</div>
+          </div>
+          <span id="hubShopStatusBadge" style="font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px; background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0;">Đã kết nối</span>
+        </div>
+
+        <!-- 1. Chọn Ngành Hàng -->
+        <div>
+          <label for="hubCategorySelect" style="display: block; font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 6px;">
+            1. Chọn Ngành hàng KOC:
+          </label>
+          <select id="hubCategorySelect" style="width: 100%; height: 38px; border-radius: 8px; border: 1px solid #cbd5e1; padding: 0 10px; font-size: 13px; background: #fff; color: #0f172a; font-weight: 500;">
+            <option value="all">🌐 Tất cả ngành hàng (109.000+ KOC)</option>
+            <option value="Thời trang">👗 Thời trang & Phụ kiện (11.000+ KOC)</option>
+            <option value="Chăm sóc cá nhân">💄 Sắc đẹp & Chăm sóc cá nhân (15.000+ KOC)</option>
+            <option value="Nhà cửa">🏠 Gia dụng & Nhà cửa (7.000+ KOC)</option>
+            <option value="Bé">🍼 Mẹ & Bé (11.000+ KOC)</option>
+            <option value="Thực phẩm">🍜 Thực phẩm & Đồ uống (4.500+ KOC)</option>
+            <option value="Điện tử">📱 Điện thoại & Điện tử (8.000+ KOC)</option>
+            <option value="Dã ngoại">🏕️ Dã ngoại & Thể thao (6.800+ KOC)</option>
+            <option value="Đồ cho thú cưng">🐾 Thú cưng (1.500+ KOC)</option>
+          </select>
+        </div>
+
+        <!-- 2. Chọn Số lượng KOC -->
+        <div>
+          <label for="hubQuantitySelect" style="display: block; font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 6px;">
+            2. Số lượng KOC cần nạp (Ưu tiên Top GMV cao nhất):
+          </label>
+          <select id="hubQuantitySelect" style="width: 100%; height: 38px; border-radius: 8px; border: 1px solid #cbd5e1; padding: 0 10px; font-size: 13px; background: #fff; color: #0f172a; font-weight: 600;">
+            <option value="100">100 KOC top đầu GMV</option>
+            <option value="300">300 KOC top đầu GMV</option>
+            <option value="500" selected>500 KOC top đầu GMV (Khuyên dùng cho 1 ca mời)</option>
+            <option value="1000">1.000 KOC top đầu GMV</option>
+            <option value="2000">2.000 KOC top đầu GMV</option>
+            <option value="5000">5.000 KOC (Lô lớn nhiều chiến dịch)</option>
+          </select>
+        </div>
+
+        <!-- 3. Tùy chọn cực quan trọng: Chỉ lấy KOC sạch -->
+        <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 12px; padding: 12px 14px;">
+          <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; user-select: none;">
+            <input type="checkbox" id="chkHubCleanOnly" checked style="width: 18px; height: 18px; margin-top: 2px; accent-color: #2563eb; cursor: pointer;">
+            <div>
+              <div style="font-size: 13.5px; font-weight: 700; color: #1d4ed8;">
+                ✨ Chỉ lấy KOC sạch (Chưa từng mời trên Shop này)
+              </div>
+              <div style="font-size: 12px; color: #3b82f6; margin-top: 3px; line-height: 1.45;">
+                Tự động đối chiếu tức thì với lịch sử mời 30 ngày qua trên Server Hub. Những KOC đang còn hiệu lực lời mời sẽ bị tự động loại bỏ để không lãng phí hạn mức.
+              </div>
+            </div>
+          </label>
+        </div>
+
+        <!-- Trạng thái xem trước -->
+        <div id="hubPreviewStatusBox" style="font-size: 12.5px; color: #475569; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 10px 12px; display: flex; align-items: center; gap: 8px;">
+          <span>⚡</span>
+          <span id="hubPreviewStatusText">Đang sẵn sàng kết nối tới Server Hub...</span>
+        </div>
+      </div>
+
+      <div class="custom-modal-footer">
+        <button type="button" class="modal-btn-cancel" id="btnCancelServerHubModal">Hủy</button>
+        <button type="button" id="btnConfirmLoadFromServerHub" style="padding: 10px 22px; background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); border: none; border-radius: 10px; font-size: 13.5px; font-weight: 700; color: #fff; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 4px 14px rgba(37,99,235,0.35); transition: all 0.2s ease;">
+          <span>🚀 Nạp vào danh sách mời</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Bảng Tổng KOC & Lọc Nhắn Tin VIP -->
+  <div id="kocTableModalOverlay" class="custom-modal-overlay koc-table-modal-overlay" hidden>
+    <div class="custom-modal-backdrop" id="kocTableModalBackdrop"></div>
+    <div class="koc-table-modal-card">
+      <div class="koc-table-modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div class="custom-modal-icon-badge" style="background: rgba(16, 185, 129, 0.15); border: 1px solid #10b981; font-size: 20px;">📊</div>
+          <div>
+            <h3 style="color: var(--text); font-size: 16px; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 8px;">
+              <span>BẢNG TỔNG KOC & BỘ LỌC CHỌN NHẮN TIN VIP</span>
+              <span id="kocTableTotalBadge" class="badge-count" style="background: #e0f2fe; color: #0284c7; border: 1px solid #bae6fd; font-size: 11px; padding: 2px 7px; border-radius: 12px;">0 KOC</span>
+            </h3>
+            <p style="color: var(--text-muted); font-size: 12px; margin-top: 2px;">
+              Lời mời hợp tác gửi cho <b>100% KOC</b> trong danh sách. Thẻ mẫu & Tin nhắn chỉ gửi riêng cho các <b>KOC VIP được tick [✓]</b> bên dưới (chống bị TikTok quét rate limit/spam chat).
+            </p>
+          </div>
+        </div>
+        <button type="button" class="custom-modal-close-btn" id="btnCloseKocTableModal" title="Đóng">✕</button>
+      </div>
+
+      <!-- Toolbar 1: Tìm kiếm, Sắp xếp & Đồng bộ Server -->
+      <div class="koc-table-toolbar">
+        <div class="koc-toolbar-row1">
+          <div class="koc-search-box">
+            <input type="search" id="inputSearchKocTable" placeholder="🔍 Tìm theo Tên, @handle hoặc ID...">
+          </div>
+          <div class="koc-sort-box">
+            <span style="font-size: 12px; font-weight: 600; color: #475569; white-space: nowrap;">Sắp xếp:</span>
+            <select id="selectSortKocTable" class="koc-sort-select">
+              <option value="gmv:desc" selected>💰 Doanh số GMV (Cao ➔ Thấp)</option>
+              <option value="followers:desc">👥 Lượng Follower (Cao ➔ Thấp)</option>
+              <option value="selected:first">⭐ KOC đã tick chọn lên đầu</option>
+              <option value="name:asc">🔤 Tên KOC (A ➔ Z)</option>
+              <option value="default">⚡ Thứ tự ban đầu</option>
+            </select>
+          </div>
+          <button type="button" id="btnSyncKocServerData" class="btn-sync-server-koc" title="Gọi API Server Hub để nạp đầy đủ Follower, GMV 30 ngày và Avatar thực tế">
+            <span>🔄 Đồng bộ GMV & Follower Server</span>
+          </button>
+        </div>
+
+        <!-- Toolbar 2: Chọn nhanh & Thống kê -->
+        <div class="koc-toolbar-row2">
+          <div class="koc-quick-select-chips">
+            <span style="font-size: 11.5px; font-weight: 600; color: #64748b;">Chọn nhanh:</span>
+            <button type="button" id="btnSelectTop30Gmv" class="koc-chip-action gmv" title="Tick chọn 30 KOC có GMV cao nhất để nhắn tin">⚡ Top 30 GMV</button>
+            <button type="button" id="btnSelectTop50Gmv" class="koc-chip-action gmv" title="Tick chọn 50 KOC có GMV cao nhất để nhắn tin">⚡ Top 50 GMV</button>
+            <button type="button" id="btnSelectTop50Follow" class="koc-chip-action follow" title="Tick chọn 50 KOC nhiều Follower nhất">⚡ Top 50 Follower</button>
+            <button type="button" id="btnSelectAllKocTable" class="koc-chip-action all">☑️ Chọn tất cả</button>
+            <button type="button" id="btnUnselectAllKocTable" class="koc-chip-action clear">🗑️ Bỏ chọn tất cả</button>
+          </div>
+
+          <div class="koc-stats-summary-badge">
+            <span>Đã tick gửi tin: </span>
+            <strong id="kocTableVipCountBadge" class="vip-counter-text">0 / 0</strong>
+            <span id="kocTableVipPercentBadge" class="vip-percent-pill">(0%)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bảng danh sách KOC cuộn mượt mà -->
+      <div class="koc-table-body-container" id="kocTableScrollArea">
+        <table class="koc-main-table">
+          <thead>
+            <tr>
+              <th style="width: 44px; text-align: center;">
+                <input type="checkbox" id="chkKocTableSelectAllMaster" class="square-chk" title="Chọn / Bỏ chọn tất cả danh sách đang hiển thị">
+              </th>
+              <th style="width: 50px; text-align: center;">#</th>
+              <th>Nhà sáng tạo KOC</th>
+              <th style="width: 130px; text-align: right; cursor: pointer;" id="thSortFollowers" title="Bấm để đổi chiều sắp xếp Follower">
+                Followers <span class="sort-indicator">▾</span>
+              </th>
+              <th style="width: 160px; text-align: right; cursor: pointer;" id="thSortGmv" title="Bấm để đổi chiều sắp xếp Doanh số">
+                Doanh số GMV (30 ngày) <span class="sort-indicator">▾</span>
+              </th>
+              <th style="width: 140px; text-align: center;">Trạng thái Chat</th>
+            </tr>
+          </thead>
+          <tbody id="kocTableTbody">
+            <tr>
+              <td colspan="6" style="text-align: center; padding: 40px; color: #94a3b8;">
+                Chưa có danh sách KOC. Hãy dán KOC hoặc nạp từ Server Hub để lọc!
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="koc-table-modal-footer">
+        <div class="koc-footer-hint">
+          <span>💡 <b>Lời khuyên chuyên gia:</b> Nên chọn <b>30 - 50 KOC VIP</b> có GMV hoặc Follower hàng đầu để gửi thẻ & tin nhắn kèm Zalo. Vừa đạt tỷ lệ phản hồi cao, vừa an toàn 100% không bị TikTok giới hạn chat!</span>
+        </div>
+        <div class="koc-footer-buttons">
+          <button type="button" class="modal-btn-cancel" id="btnCancelKocTableModal">Hủy</button>
+          <button type="button" class="modal-btn-confirm-save" id="btnConfirmVipChatList">
+            <span>💾 Xác nhận & Lưu danh sách nhắn tin</span>
+            <strong id="btnConfirmVipChatBadge" style="background: rgba(255,255,255,0.25); padding: 1px 7px; border-radius: 10px; font-size: 11px;">0 KOC</strong>
+          </button>
+        </div>
       </div>
     </div>
   </div>

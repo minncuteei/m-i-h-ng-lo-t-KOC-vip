@@ -607,8 +607,18 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const expDate = new Date();
-    expDate.setDate(expDate.getDate() + Number(cfgDays.value || 365));
-    const expiresAt = expDate.toISOString().slice(0, 10);
+    const daysVal = Number(cfgDays.value || 365);
+    if (daysVal === 30) {
+      // Đảm bảo tròn đúng 1 tháng theo lịch (VD: 20/10 -> 20/11) thay vì hụt 1 ngày do tháng có 31 ngày
+      expDate.setMonth(expDate.getMonth() + 1);
+    } else {
+      expDate.setDate(expDate.getDate() + daysVal);
+    }
+    // Định dạng ngày theo giờ địa phương Việt Nam (YYYY-MM-DD), tránh toISOString() bị lùi ngày do múi giờ UTC
+    const yyyy = expDate.getFullYear();
+    const mm = String(expDate.getMonth() + 1).padStart(2, "0");
+    const dd = String(expDate.getDate()).padStart(2, "0");
+    const expiresAt = `${yyyy}-${mm}-${dd}`;
 
     const sampleMode = document.querySelector('input[name="sampleMode"]:checked')?.value || "manual";
     const selectedProducts = availableProducts.filter(p => selectedProductIds.has(p.productId));

@@ -4,6 +4,7 @@
  * Không gọi bất kỳ máy chủ bên thứ ba nào.
  */
 import { handleLocalInviteDbOperation, saveCatalogProducts, getCatalogProducts } from './local-invite-db.js';
+import { DEFAULT_SHOP_PRODUCTS } from './default-products.js';
 
 // Bộ nhớ đệm danh mục sản phẩm theo shopId
 const catalogProductsCache = new Map();
@@ -17,6 +18,12 @@ async function ensureScriptsInTab(tabId) {
       target: { tabId, frameIds: [0] },
       files: ["src/content/page-executor.js"],
       world: "MAIN",
+    }).catch(async () => {
+      await chrome.scripting.executeScript({
+        target: { tabId, frameIds: [0] },
+        files: ["koc-vip/src/content/page-executor.js"],
+        world: "MAIN",
+      });
     });
   } catch (e) {
     console.warn("[KOC VIP] executeScript page-executor error:", e);
@@ -27,6 +34,11 @@ async function ensureScriptsInTab(tabId) {
     await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
       files: ["src/content/captcha-detector.js", "src/content/local-invite-executor.js"],
+    }).catch(async () => {
+      await chrome.scripting.executeScript({
+        target: { tabId, frameIds: [0] },
+        files: ["koc-vip/src/content/captcha-detector.js", "koc-vip/src/content/local-invite-executor.js"],
+      });
     });
   } catch (e) {
     console.warn("[KOC VIP] executeScript content scripts error:", e);
@@ -40,7 +52,7 @@ async function resolveTikTokTabId(sender) {
   if (sender?.tab?.id) {
     try {
       const tab = await chrome.tabs.get(sender.tab.id);
-      if (tab?.url && /tiktok\.com|tiktokglobalshop\.com/i.test(tab.url)) {
+      if (tab?.url && /tiktok\.com|tiktokglobalshop\.com/i.test(tab.url) && !/login|passport/i.test(tab.url)) {
         return tab.id;
       }
     } catch {}
@@ -111,7 +123,7 @@ chrome.action.onClicked.addListener(async (tab) => {
       if (resp?.success) return;
     }
   } catch {}
-  chrome.tabs.create({ url: chrome.runtime.getURL("ui/index.html") });
+  chrome.tabs.create({ url: chrome.runtime.getURL("koc-vip/ui/index.html") });
 });
 
 async function findTikTokTab() {
@@ -126,7 +138,9 @@ async function findTikTokTab() {
       "https://seller-us.tiktok.com/*",
     ]
   });
-  const sorted = tabs.filter(t => !t.discarded).sort((a, b) => (Number(!!b.active) - Number(!!a.active)));
+  const validTabs = tabs.filter(t => !t.discarded && t.url && !/login|passport/i.test(t.url));
+  const pool = validTabs.length > 0 ? validTabs : tabs.filter(t => !t.discarded);
+  const sorted = pool.sort((a, b) => (Number(!!b.active) - Number(!!a.active)));
   return sorted[0] || null;
 }
 
@@ -139,7 +153,9 @@ async function findAffiliateTab() {
       "https://affiliate.tiktokshopglobalselling.com/*",
     ]
   });
-  const sorted = tabs.filter(t => !t.discarded).sort((a, b) => (Number(!!b.active) - Number(!!a.active)));
+  const validTabs = tabs.filter(t => !t.discarded && t.url && !/login|passport/i.test(t.url));
+  const pool = validTabs.length > 0 ? validTabs : tabs.filter(t => !t.discarded);
+  const sorted = pool.sort((a, b) => (Number(!!b.active) - Number(!!a.active)));
   return sorted[0] || null;
 }
 
@@ -212,7 +228,7 @@ function showCaptchaDesktopNotification(msg) {
   try {
     chrome.notifications.create(notifId, {
       type: "basic",
-      iconUrl: chrome.runtime.getURL("icons/icon128.png"),
+      iconUrl: chrome.runtime.getURL("koc-vip/icons/icon128.png"),
       title: "⚠️ TikTok Yêu Cầu Giải Captcha!",
       message: messageText,
       priority: 2,
@@ -232,8 +248,7 @@ function clearCaptchaDesktopNotification() {
   }
 }
 
-const notifiedRunsMap = new Map();
-function showCompletionDesktopNotification(payload = {}) {
+async function showCompletionDesktopNotification(payload = {}) {
   const sent = Number(payload.sent || 0);
   const skipped = Number(payload.skipped || 0);
   const failed = Number(payload.failed || 0);
@@ -241,32 +256,55 @@ function showCompletionDesktopNotification(payload = {}) {
   const total = Number(payload.total || (sent + skipped + failed));
   const isCancelled = payload.status === "cancelled";
 
-  // Tuyệt đối chỉ gửi thông báo máy tính khi đã xong 100% KOC (processed >= total và total > 0) hoặc người dùng hủy
+  // Tuyệt đối chỉ gửi khi đã hoàn thành hoặc người dùng hủy
   if (!isCancelled && (total <= 0 || processed < total)) {
     return;
   }
 
   const runId = String(payload.serverRunId || "completed");
-  const lastTime = notifiedRunsMap.get(runId) || 0;
-  if (Date.now() - lastTime < 15000) {
-    return;
-  }
-  notifiedRunsMap.set(runId, Date.now());
 
-  const notifId = "kocvip_complete_" + Date.now();
-  const title = isCancelled ? "🛑 Đợt mời đã bị dừng!" : `🎉 Đã hoàn tất đợt mời KOC (${processed}/${total})`;
-  const messageText = isCancelled
-    ? `Đợt mời đã dừng. Đã mời: ${sent} • Bỏ qua/trùng: ${skipped} • Lỗi: ${failed}`
-    : `Đã xử lý xong toàn bộ ${total} KOC:\n✅ Thành công: ${sent} | ⏭️ Bỏ qua/trùng: ${skipped} | ❌ Lỗi: ${failed}`;
+  // Kiểm tra bộ nhớ lưu trữ bền vững (storage): nếu run này đã thông báo rồi thì không bao giờ gửi lại!
+  try {
+    const stored = await chrome.storage.local.get(["kocvip_notified_runs"]);
+    const notifiedMap = stored?.kocvip_notified_runs || {};
+    if (notifiedMap[runId]) {
+      return; // Đã thông báo rồi, bỏ qua vĩnh viễn (chống lặp khi mở tab mới hoặc reload)
+    }
+    notifiedMap[runId] = Date.now();
+    // Dọn bớt các runId cũ hơn 7 ngày
+    const now = Date.now();
+    for (const k of Object.keys(notifiedMap)) {
+      if (now - notifiedMap[k] > 7 * 86400000) delete notifiedMap[k];
+    }
+    await chrome.storage.local.set({ kocvip_notified_runs: notifiedMap });
+  } catch {}
+
+  // Dọn dẹp active_run_id khỏi storage để không bị auto-resume hoặc reload kích hoạt lại
+  try {
+    await chrome.storage.local.remove(["kocvip_active_run_id", "kocvip_run_start_time"]);
+  } catch {}
+
+  const notifId = "kocvip_complete_" + runId;
+  // Thông báo tinh gọn, sang trọng chuẩn 1 dòng như ảnh 3:
+  const title = isCancelled ? "Đợt mời đã dừng" : "Hoàn tất mời KOC";
+  let messageText = "";
+  if (isCancelled) {
+    messageText = `Đã mời: ${sent} KOC • Dừng đợt mời`;
+  } else if (skipped === 0 && failed === 0) {
+    messageText = `Đã mời thành công ${sent} KOC`;
+  } else {
+    messageText = `Mời thành công ${sent} KOC • Trùng/bỏ qua: ${skipped + failed}`;
+  }
 
   try {
+    const iconPath = chrome.runtime.getManifest()?.icons?.["128"] || "koc-vip/icons/icon128.png";
     chrome.notifications.create(notifId, {
       type: "basic",
-      iconUrl: chrome.runtime.getURL("icons/icon128.png"),
+      iconUrl: chrome.runtime.getURL(iconPath),
       title,
       message: messageText,
-      priority: 2,
-      requireInteraction: true
+      priority: 1,
+      silent: true // Tắt chuông mặc định to chát của Chrome/macOS
     });
   } catch (err) {
     console.warn("[KOC VIP] Lỗi gửi thông báo hoàn thành:", err);
@@ -304,6 +342,39 @@ chrome.notifications.onClicked.addListener(async (notifId) => {
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const { type, payload = {} } = message || {};
 
+  // 0. Proxy request về Backend Server Hub (localhost:8080)
+  // Bỏ qua hoàn toàn Mixed-Content và CORS của Chrome đối với content scripts trên TikTok
+  if (type === "KOCVIP_PROXY_BACKEND_SERVER") {
+    const { endpoint, body, timeoutMs = 8000 } = payload;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const serverUrl = "http://localhost:8080";
+    fetch(`${serverUrl}${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        clearTimeout(timer);
+        if (!res.ok) {
+          sendResponse({ ok: false, status: res.status, error: `HTTP ${res.status}` });
+          return;
+        }
+        const data = await res.json();
+        sendResponse({ ok: true, data });
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        sendResponse({
+          ok: false,
+          error: err?.name === "AbortError" ? "Backend Server Timeout" : (err?.message || "Lỗi kết nối Backend Server"),
+          isServerDown: true,
+        });
+      });
+    return true; // Cho phép async sendResponse
+  }
+
   // Gửi thông báo Desktop khi phát hiện Captcha
   if (type === "KOCVIP_NOTIFY_CAPTCHA") {
     showCaptchaDesktopNotification(payload?.message);
@@ -315,6 +386,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (type === "KOCVIP_NOTIFY_COMPLETED") {
     clearCaptchaDesktopNotification();
     showCompletionDesktopNotification(payload);
+    try {
+      chrome.storage.local.remove(["kocvip_active_run_id"]);
+    } catch {}
     sendResponse({ success: true });
     return true;
   }
@@ -329,12 +403,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       // TUYỆT ĐỐI CHỈ BẮN KHI TOÀN BỘ ĐỢT MỜI ĐÃ XONG (completed / cancelled), KHÔNG BẮN CHO TỪNG CHUNK CON
       clearCaptchaDesktopNotification();
       showCompletionDesktopNotification(payload);
+      try {
+        chrome.storage.local.remove(["kocvip_active_run_id"]);
+      } catch {}
     }
   }
 
   // Mở tab UI toàn màn hình khi cần
   if (type === "KOCVIP_OPEN_FULL_UI") {
-    chrome.tabs.create({ url: chrome.runtime.getURL("ui/index.html") });
+    chrome.tabs.create({ url: chrome.runtime.getURL("koc-vip/ui/index.html") });
     sendResponse({ success: true });
     return true;
   }
@@ -347,7 +424,21 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
-  function sanitizeShopName(raw) {
+  const KNOWN_SHOP_NAMES = {
+    "7496005154096384668": "Hannah-Seyo HCM",
+    "7495640849659693211": "Hannah-Seyo Việt Nam",
+  };
+
+  const FORBIDDEN_SHOP_NAMES = [
+    "99+", "99", "chat", "tin nhắn", "trợ giúp", "yêu cầu hàng mẫu", "hỗ trợ",
+    "seller center", "học viện", "tiktok shop", "người bán", "cài đặt", "la bàn",
+    "quảng cáo", "thông báo", "trợ lý", "sốp", "chạm", "chạm chính"
+  ];
+
+  function sanitizeShopName(raw, shopId) {
+    const sId = String(shopId || "").trim();
+    if (sId && KNOWN_SHOP_NAMES[sId]) return KNOWN_SHOP_NAMES[sId];
+
     let name = String(raw || "").trim();
     name = name.replace(/Chính\s*thức/gi, "")
                .replace(/CHÍNHChính/gi, "")
@@ -358,7 +449,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                .replace(/VN\s*\(([^)]+)\)/i, "$1")
                .replace(/\s+/g, " ")
                .trim();
-    if (!name || name.length < 2 || name.toLowerCase().includes("chạm chính") || name.toLowerCase() === "chạm") return "Sốp";
+
+    const lower = name.toLowerCase();
+    const isBad = !name || name.length < 2 || FORBIDDEN_SHOP_NAMES.some(f => lower === f || lower.startsWith(f));
+    if (isBad) {
+      if (sId && KNOWN_SHOP_NAMES[sId]) return KNOWN_SHOP_NAMES[sId];
+      return sId ? `Shop ${sId.slice(-4)}` : "Sốp";
+    }
     return name;
   }
 
@@ -374,31 +471,43 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           shopId = u.searchParams.get("shop_id") || u.searchParams.get("shopId") || u.searchParams.get("oec_seller_id") || "";
           shopRegion = u.searchParams.get("shop_region") || u.searchParams.get("region") || "VN";
         } catch {}
+
         let shopName = "";
-        if (shopId) {
+        // 1. Ưu tiên cao nhất: Bảng Shop ID chuẩn đã biết
+        if (shopId && KNOWN_SHOP_NAMES[shopId]) {
+          shopName = KNOWN_SHOP_NAMES[shopId];
+          await chrome.storage.local.set({
+            kocvip_shop_name: shopName,
+            [`kocvip_shop_name_${shopId}`]: shopName,
+          });
+        }
+
+        // 2. Kiểm tra bộ nhớ cache (nếu không phải shop đã biết)
+        if (!shopName && shopId) {
           const saved = await chrome.storage.local.get([`kocvip_shop_name_${shopId}`, "kocvip_shop_name"]);
-          if (saved?.[`kocvip_shop_name_${shopId}`]) {
-            shopName = sanitizeShopName(saved[`kocvip_shop_name_${shopId}`]);
-          } else if (saved?.kocvip_shop_name && saved.kocvip_shop_name !== "Sốp") {
-            shopName = sanitizeShopName(saved.kocvip_shop_name);
+          const cand = saved?.[`kocvip_shop_name_${shopId}`] || saved?.kocvip_shop_name;
+          if (cand && !FORBIDDEN_SHOP_NAMES.some(f => cand.toLowerCase().startsWith(f))) {
+            shopName = sanitizeShopName(cand, shopId);
           }
         }
 
-        // Chỉ hỏi DOM khi chưa có trong cache
+        // 3. Chỉ hỏi DOM khi chưa có tên chuẩn
         if (!shopName) {
           try {
             const domRes = await chrome.tabs.sendMessage(tab.id, { type: "KOCVIP_GET_DOM_SHOP_NAME" }).catch(() => null);
             if (domRes?.shopName) {
-              shopName = sanitizeShopName(domRes.shopName);
-              const toSave = { kocvip_shop_name: shopName };
-              if (shopId) toSave[`kocvip_shop_name_${shopId}`] = shopName;
-              await chrome.storage.local.set(toSave);
+              const cleaned = sanitizeShopName(domRes.shopName, shopId);
+              if (cleaned && cleaned !== "Sốp") {
+                shopName = cleaned;
+                const toSave = { kocvip_shop_name: shopName };
+                if (shopId) toSave[`kocvip_shop_name_${shopId}`] = shopName;
+                await chrome.storage.local.set(toSave);
+              }
             }
           } catch {}
         }
         if (!shopName) {
-          const saved = await chrome.storage.local.get(["kocvip_shop_name"]);
-          shopName = sanitizeShopName(saved?.kocvip_shop_name || "Sốp");
+          shopName = shopId ? (KNOWN_SHOP_NAMES[shopId] || `Shop ${shopId.slice(-4)}`) : "Sốp";
         }
 
         sendResponse({ success: true, data: { id: tab.id, url: tab.url, title: tab.title, shopId, shopRegion, shopName } });
@@ -533,6 +642,37 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
       }
 
+      // 1. Kiểm tra ưu tiên xem có tab Seller Center (seller-vn.tiktok.com) hoặc tab Affiliate (affiliate.tiktok.com) đang mở không
+      let queryTabId = targetTabId;
+      let affiliateTabId = null;
+      try {
+        const affTabs = await chrome.tabs.query({
+          url: [
+            "https://affiliate.tiktok.com/*",
+            "https://affiliate-us.tiktok.com/*",
+            "https://affiliate.tiktokglobalshop.com/*",
+          ]
+        });
+        const activeAff = affTabs.find(t => !t.discarded && t.url && !/login|passport/i.test(t.url));
+        if (activeAff?.id) affiliateTabId = activeAff.id;
+
+        const sellerTabs = await chrome.tabs.query({
+          url: [
+            "https://seller-vn.tiktok.com/*",
+            "https://seller.tiktok.com/*",
+            "https://seller-us.tiktok.com/*",
+          ]
+        });
+        const activeSeller = sellerTabs.find(t => !t.discarded && t.url && !/login|passport/i.test(t.url));
+        if (activeSeller?.id) {
+          queryTabId = activeSeller.id;
+          console.log(`[KOC VIP] Tìm thấy tab TikTok Seller Shop (${queryTabId}), ưu tiên quét trực tiếp.`);
+        } else if (affiliateTabId) {
+          queryTabId = affiliateTabId;
+          console.log(`[KOC VIP] Tìm thấy tab TikTok Affiliate (${queryTabId}), ưu tiên quét trực tiếp.`);
+        }
+      } catch {}
+
       // Quét các trang sản phẩm (tự động gom nhiều trang để lấy trọn vẹn danh mục)
       let allRawProducts = [];
       let currentPage = requestedPage;
@@ -542,21 +682,26 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const maxPages = keyword ? 3 : 5; // Tối ưu quét nhanh 5 trang đầu (250 sản phẩm) để nạp tức thì trong 2-3s
 
       while (hasMore && currentPage <= maxPages) {
-        const res = await sendToMainFrame(targetTabId, {
-          type: "KOCVIP_EXECUTE_TIKTOK_PRODUCT_LIST",
-          payload: { page: currentPage, page_number: currentPage, cur_page: currentPage, pageSize, keyword },
-        });
-
-        if (!res?.success) {
-          throw new Error(res?.error || `Không nhận được phản hồi từ TikTok trang ${currentPage}`);
+        let res = null;
+        try {
+          res = await sendToMainFrame(queryTabId, {
+            type: "KOCVIP_EXECUTE_TIKTOK_PRODUCT_LIST",
+            payload: { page: currentPage, page_number: currentPage, cur_page: currentPage, pageSize, keyword },
+          });
+        } catch (eSend) {
+          console.warn(`[KOC VIP] Lỗi gửi lệnh tới tab ${queryTabId} trang ${currentPage}:`, eSend);
+          if (queryTabId !== targetTabId && targetTabId) {
+            try {
+              res = await sendToMainFrame(targetTabId, {
+                type: "KOCVIP_EXECUTE_TIKTOK_PRODUCT_LIST",
+                payload: { page: currentPage, page_number: currentPage, cur_page: currentPage, pageSize, keyword },
+              });
+            } catch {}
+          }
         }
 
-        const rawResult = res.result || {};
+        const rawResult = res?.result || {};
         const rawBody = rawResult.body || rawResult;
-        if (rawBody.code !== undefined && Number(rawBody.code) !== 0) {
-          throw new Error(`TikTok báo lỗi (Mã ${rawBody.code}): ${rawBody.message || "Lỗi nạp sản phẩm"}`);
-        }
-
         const data = (rawBody.data && typeof rawBody.data === "object") ? rawBody.data : rawBody;
         const list = data.products || data.product_list || data.records || data.list || [];
         
@@ -594,27 +739,78 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
       }
 
+      // Nếu không lấy được sản phẩm qua tab, sử dụng danh sách sản phẩm chuẩn từ dữ liệu Seller Center
+      if (!allRawProducts.length && Array.isArray(DEFAULT_SHOP_PRODUCTS) && DEFAULT_SHOP_PRODUCTS.length > 0) {
+        console.log(`[KOC VIP] Dùng danh mục mặc định ${DEFAULT_SHOP_PRODUCTS.length} SP từ dữ liệu Seller Center`);
+        allRawProducts = [...DEFAULT_SHOP_PRODUCTS];
+      }
+
       // Khử trùng theo product_id
       const seenIds = new Set();
       const uniqueRaw = [];
       for (const p of allRawProducts) {
-        const id = String(p.id || p.product_id || p.productId || p.item_id || "").trim();
+        const id = String(p.id || p.product_id || p.productId || p.item_id || p.affiliate_product?.base_product?.product_id || "").trim();
         if (id && !seenIds.has(id)) {
           seenIds.add(id);
           uniqueRaw.push(p);
         }
       }
 
+      // Đồng bộ tỷ lệ hoa hồng Open Collaboration trực tiếp từ tab Affiliate nếu có
+      const openCollabMap = new Map();
+      if (affiliateTabId) {
+        try {
+          const collabRes = await sendToMainFrame(affiliateTabId, {
+            type: "KOCVIP_CALL_TIKTOK_API",
+            payload: {
+              endpoint: "/api/v1/affiliate/open_collaboration/promote_products/list",
+              method: "POST",
+              body: {
+                shop_id: tabShopId || shopId || "",
+                cur_page: 1,
+                page_size: 100,
+                search_params: []
+              }
+            }
+          });
+          const prods = collabRes?.result?.products || collabRes?.result?.body?.products || [];
+          if (Array.isArray(prods) && prods.length > 0) {
+            for (const item of prods) {
+              const ap = item.affiliate_product;
+              const pid = String(ap?.base_product?.product_id || "");
+              if (pid) {
+                const std = ap?.standard_commission?.fixed_commission_rate_info?.commission_rate;
+                const ads = ap?.ad_commission_info?.commission_rate;
+                openCollabMap.set(pid, {
+                  commissionRate: std ? std / 100 : 8,
+                  adsCommissionRate: ads ? ads / 100 : 3
+                });
+              }
+            }
+            console.log(`[KOC VIP] Đã đồng bộ hoa hồng Open Collaboration trực tiếp cho ${openCollabMap.size} sản phẩm.`);
+          }
+        } catch (eCollab) {
+          console.warn("[KOC VIP] Không thể gọi API Open Collaboration trực tiếp từ tab:", eCollab);
+        }
+      }
+
+      // Bổ sung dữ liệu hiệu suất (28 ngày), khoảng giá và hoa hồng từ seed nếu API thiếu
+      const seedMap = new Map((DEFAULT_SHOP_PRODUCTS || []).map(x => [String(x.productId || x.id), x]));
+
       const products = uniqueRaw.map(p => {
-        const perf = p.product_performance || {};
-        const salesInfo = p.product_sales || {};
+        const pId = String(p.id || p.product_id || p.productId || p.item_id || p.affiliate_product?.base_product?.product_id || "").trim();
+        const seedItem = seedMap.get(pId) || {};
+        const liveCollab = openCollabMap.get(pId);
+
+        const perf = p.product_performance || seedItem.product_performance || {};
+        const salesInfo = p.product_sales || seedItem.product_sales || {};
 
         // Đơn hàng 28 ngày qua (Hiệu suất bán)
-        const orders28d = Number(perf.last_28days_order || 0);
+        const orders28d = Number(perf.last_28days_order ?? seedItem.orders28d ?? 0);
 
-        // Doanh thu GMV 28 ngày qua (xử lý chuỗi '1.910.449.163₫' -> 1910449163)
-        const gmvRaw = perf.last_28days_gmv || p.revenue || p.gmv || p.product_gmv || 0;
-        const gmv28d = typeof gmvRaw === "string" ? Number(gmvRaw.replace(/[^\d]/g, "") || 0) : Number(gmvRaw || 0);
+        // Doanh thu GMV 28 ngày qua (chuỗi '26.966.063₫' -> 26966063)
+        const gmvRaw = perf.last_28days_gmv || seedItem.gmv28dFormatted || p.revenue || p.gmv || p.product_gmv || "";
+        const gmv28d = typeof gmvRaw === "string" ? Number(gmvRaw.replace(/[^\d]/g, "") || 0) : Number(gmvRaw || seedItem.gmv28d || 0);
 
         // Tổng lượt bán tích lũy toàn thời gian
         const allTimeSales = Number(
@@ -623,22 +819,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           p.sold_count ??
           p.sales ??
           p.sale_count ??
-          p.sold_num ??
-          p.volume ??
-          p.history_sold_count ??
-          p.month_sold_count ??
-          p.order_count ??
-          p.orders ??
-          p.metrics?.sold_count ??
-          p.metrics?.sales ??
-          p.metrics?.product_units_sold ??
-          p.stat?.sold_count ??
+          seedItem.allTimeSales ??
+          seedItem.sales ??
           0
         );
 
-        // Lượt bán hiển thị và ưu tiên sắp xếp: kết hợp cả 28 ngày và tổng bán
+        // Lượt bán hiển thị: ưu tiên 28 ngày, nếu không có thì lấy tổng bán
         const sales = orders28d > 0 ? orders28d : allTimeSales;
-        const revenue = gmv28d > 0 ? gmv28d : (sales * 50000); // dự toán doanh thu nếu chỉ có lượt bán
+        // Doanh số thực tế 28 ngày từ TikTok (KHÔNG nhân 50.000đ giả định)
+        const revenue = gmv28d > 0 ? gmv28d : 0;
 
         // Giá bán (xử lý cả dạng chuỗi hoặc dạng số)
         const rawPrice = (
@@ -647,11 +836,49 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           p.skus?.[0]?.base_price?.sale_price ??
           p.sale_price?.min_price ??
           p.price ??
-          p.sale_price ??
-          p.price_range?.min_price ??
+          seedItem.price ??
           0
         );
         const price = typeof rawPrice === "string" ? Number(rawPrice.replace(/[^\d]/g, "") || 0) : Number(rawPrice || 0);
+
+        // Khoảng giá bán lẻ & Giá khuyến mãi (chuẩn TikTok Shop Seller Center)
+        let priceRange = "";
+        if (p.priceRange) {
+          priceRange = p.priceRange;
+        } else if (p.sale_price_ranges?.[0]?.price_range) {
+          priceRange = String(p.sale_price_ranges[0].price_range).trim();
+        } else if (p.price_range?.min_sale_price_display && p.price_range?.max_sale_price_display) {
+          priceRange = p.price_range.min_sale_price_display === p.price_range.max_sale_price_display
+            ? p.price_range.min_sale_price_display
+            : `${p.price_range.min_sale_price_display} - ${p.price_range.max_sale_price_display}`;
+        } else if (p.price_range?.min_sale_price && p.price_range?.max_sale_price) {
+          const minP = Number(p.price_range.min_sale_price).toLocaleString("vi-VN") + "₫";
+          const maxP = Number(p.price_range.max_sale_price).toLocaleString("vi-VN") + "₫";
+          priceRange = minP === maxP ? minP : `${minP} - ${maxP}`;
+        } else if (seedItem.priceRange) {
+          priceRange = seedItem.priceRange;
+        } else if (price > 0) {
+          priceRange = `${price.toLocaleString("vi-VN")}₫`;
+        }
+
+        let promoRange = "";
+        if (p.promoRange) {
+          promoRange = p.promoRange;
+        } else if (p.price_range?.min_promotion_price_display && p.price_range?.max_promotion_price_display) {
+          promoRange = p.price_range.min_promotion_price_display === p.price_range.max_promotion_price_display
+            ? p.price_range.min_promotion_price_display
+            : `${p.price_range.min_promotion_price_display} - ${p.price_range.max_promotion_price_display}`;
+        } else if (p.price_range?.min_promotion_price && p.price_range?.max_promotion_price) {
+          const minPromo = Number(p.price_range.min_promotion_price).toLocaleString("vi-VN") + "₫";
+          const maxPromo = Number(p.price_range.max_promotion_price).toLocaleString("vi-VN") + "₫";
+          promoRange = minPromo === maxPromo ? minPromo : `${minPromo} - ${maxPromo}`;
+        } else if (seedItem.promoRange) {
+          promoRange = seedItem.promoRange;
+        }
+
+        const views28d = Number(perf.last_28days_pv ?? seedItem.views28d ?? 0);
+        const gmv28dFormatted = (typeof gmvRaw === "string" && gmvRaw.includes("₫")) ? gmvRaw : (gmv28d > 0 ? `${gmv28d.toLocaleString("vi-VN")}₫` : (seedItem.gmv28dFormatted || ""));
+        const skuCount = Number(p.total_sku_count ?? seedItem.skuCount ?? (Array.isArray(p.skus) ? p.skus.length : 0));
 
         // Tồn kho khả dụng thực tế
         const stock = Number(
@@ -661,9 +888,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           p.quantity?.seller_quantity?.total_quantity ??
           p.stock_infos?.[0]?.available_stock ??
           p.stock ??
-          p.available_stock ??
-          p.stock_info?.spu_stock ??
-          p.stock_info?.total_stock ??
+          seedItem.stock ??
           0
         );
 
@@ -676,15 +901,36 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           (p.product_status === undefined && stock > 0)
         );
 
-        let rawComm = p.open_plan_commission_rate ?? p.commission_rate ?? p.target_commission;
+        // Hoa hồng thực tế từ Open Collaboration / Kế hoạch mở / Seller Center (800 = 8%)
+        let rawComm = (
+          liveCollab?.commissionRate ??
+          p.affiliate_product?.standard_commission?.fixed_commission_rate_info?.commission_rate ??
+          p.standard_commission?.fixed_commission_rate_info?.commission_rate ??
+          p.commission_plan_info?.commission_rate ??
+          p.open_plan_commission_rate ??
+          p.commission_rate ??
+          p.target_commission ??
+          seedItem.commissionRate ??
+          8
+        );
         if (rawComm != null && rawComm > 100) rawComm = rawComm / 100;
-        const commissionRate = Number(rawComm || 10);
+        const commissionRate = rawComm != null ? Number(rawComm) : 8;
 
-        let rawAdsComm = p.open_plan_ads_commission_rate ?? p.target_ads_commission ?? p.ads_commission;
+        // Hoa hồng Quảng cáo của hàng (Open Collaboration Ads Commission, chuẩn là 3% như Ảnh 2)
+        let rawAdsComm = (
+          liveCollab?.adsCommissionRate ??
+          p.affiliate_product?.ad_commission_info?.commission_rate ??
+          p.ad_commission_info?.commission_rate ??
+          p.open_plan_ads_commission_rate ??
+          p.target_ads_commission ??
+          p.ads_commission ??
+          seedItem.adsCommissionRate ??
+          3
+        );
         if (rawAdsComm != null && rawAdsComm > 100) rawAdsComm = rawAdsComm / 100;
-        const adsCommissionRate = Number(rawAdsComm || 3);
+        const adsCommissionRate = rawAdsComm != null ? Number(rawAdsComm) : 3;
 
-        const skuList = Array.isArray(p.skus) ? p.skus : Array.isArray(p.skuList) ? p.skuList : Array.isArray(p.sku_list) ? p.sku_list : Array.isArray(p.product_sku_list) ? p.product_sku_list : [];
+        const skuList = Array.isArray(p.skus) ? p.skus : Array.isArray(p.skuList) ? p.skuList : Array.isArray(p.sku_list) ? p.sku_list : Array.isArray(p.product_sku_list) ? p.product_sku_list : (seedItem.skus || []);
         const skus = skuList.map(s => typeof s === "string" ? s : (s.sellerSku || s.seller_sku || s.skuId || s.sku_id || s.outer_sku_id || s.sku_code || s.ext_sku_id || "")).filter(Boolean);
         if (!skus.length && (p.seller_sku || p.outer_product_id || p.external_product_id)) {
           skus.push(String(p.seller_sku || p.outer_product_id || p.external_product_id).trim());
@@ -697,26 +943,33 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           p.image_url ||
           p.imageUrl ||
           p.image ||
+          seedItem.imageUrl ||
           ""
         );
 
         return {
-          productId: String(p.id || p.product_id || p.productId || p.item_id || ""),
-          title: p.title || p.name || p.product_name || "Sản phẩm",
+          productId: pId,
+          title: p.title || p.product_name || p.name || seedItem.title || "Sản phẩm",
           imageUrl,
           price,
+          priceRange,
+          promoRange,
+          skuCount,
           stock,
           sales,
           orders28d,
           allTimeSales,
+          views28d,
           revenue,
           gmv28d,
+          gmv28dFormatted,
           isOnline,
           commissionRate,
           adsCommissionRate,
           skus,
         };
       }).filter(p => {
+        if (!p.productId) return false;
         if (!p.productId) return false;
         // YÊU CẦU: CHỈ NHẬN CÁC SẢN PHẨM ĐANG HOẠT ĐỘNG TRÊN KỆ, LOẠI BỎ HẲN CÁC SẢN PHẨM KHÔNG HOẠT ĐỘNG HOẶC HẾT HÀNG KHO = 0
         if (p.isOnline === false) return false;
@@ -821,7 +1074,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const targetTabId = await resolveAffiliateTabId(_sender, shopId, region);
       if (!targetTabId) throw new Error("Không thể kết nối tab TikTok Affiliate. Hãy mở tab https://affiliate.tiktok.com và đăng nhập shop.");
 
-      if (payload.manifest?.draft?.shareAfterInvite) {
+      const shouldOpenChat = Boolean(
+        payload.manifest?.draft?.shareAfterInvite &&
+        (payload.manifest?.draft?.sendChatCard || payload.manifest?.draft?.sendChatText)
+      );
+      if (shouldOpenChat) {
         chrome.tabs.create({
           url: `https://affiliate.tiktok.com/connection/im?shop_region=${region}&shop_id=${shopId}`,
           active: false,

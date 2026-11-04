@@ -2,6 +2,8 @@
  * KOC VIP - Local IndexedDB Manager.
  * Lưu trữ trạng thái đợt mời, chunks và danh mục sản phẩm hoàn toàn cục bộ trên máy.
  */
+import { DEFAULT_SHOP_PRODUCTS } from './default-products.js';
+
 const DB_NAME = "koc-vip-local-invite";
 const DB_VERSION = 3;
 
@@ -90,14 +92,16 @@ async function putOne(storeName, record) {
 export async function saveManifest(manifest) {
   if (!manifest?.serverRunId) throw new Error("Manifest is missing serverRunId");
   const existing = await getOne("runs", manifest.serverRunId);
+  const priorChunks = existing ? await listChunks(manifest.serverRunId) : [];
+  const priorById = new Map((priorChunks || []).map(chunk => [chunk.chunkId, chunk]));
   const db = await openLocalInviteDb();
   const tx = db.transaction(["runs", "chunks"], "readwrite");
   const runStore = tx.objectStore("runs");
   const chunkStore = tx.objectStore("chunks");
   const now = new Date().toISOString();
 
-  // Tự động chia nhỏ chunks nếu manifest chưa được chia
-  let rawChunks = Array.isArray(manifest.chunks) && manifest.chunks.length ? manifest.chunks : [];
+  // Tự động chia nhỏ chunks nếu manifest chưa được chia và chưa có trong DB
+  let rawChunks = Array.isArray(manifest.chunks) && manifest.chunks.length ? manifest.chunks : priorChunks;
   if (!rawChunks.length) {
     const recipients = Array.isArray(manifest.draft?.recipients)
       ? manifest.draft.recipients
@@ -138,23 +142,64 @@ export async function saveManifest(manifest) {
     updatedAt: now,
   });
 
+  const terminal = new Set(["sent", "settled", "skipped", "waiting_daily_reset"]);
   for (const rawChunk of rawChunks) {
-    const chunk = {
-      chunkId: rawChunk.chunkId,
-      serverRunId: manifest.serverRunId,
-      shopId: manifest.shopId,
-      groupName: rawChunk.groupName || manifest.draft?.title || "KOCVIP",
-      capacity: rawChunk.capacity || 50,
-      status: rawChunk.status || "local_pending",
-      recipients: Array.isArray(rawChunk.recipients) ? rawChunk.recipients : [],
-      updatedAt: now,
-    };
+    const prior = priorById.get(rawChunk.chunkId);
+    let chunk;
+    if (prior && terminal.has(prior.status)) {
+      // TUYỆT ĐỐI KHÔNG ghi đè chunk đã gửi thành công hoặc đã xử lý xong về local_pending
+      chunk = {
+        ...rawChunk,
+        ...prior,
+        recipients: prior.recipients || rawChunk.recipients || [],
+        updatedAt: prior.updatedAt || now,
+      };
+    } else if (prior) {
+      // Giữ nguyên trạng thái của các KOC đã gửi thành công trong chunk dở dang
+      const priorRecipMap = new Map((prior.recipients || []).map(r => [String(r.creatorOecId || r.handle || "").trim(), r]));
+      const mergedRecipients = (rawChunk.recipients || prior.recipients || []).map(r => {
+        const pR = priorRecipMap.get(String(r.creatorOecId || r.handle || "").trim());
+        if (pR && (pR.status === "sent" || pR.status === "skipped" || pR.status === "verified_clean")) {
+          return pR;
+        }
+        return r;
+      });
+      chunk = {
+        ...prior,
+        ...rawChunk,
+        status: prior.status || rawChunk.status || "local_pending",
+        recipients: mergedRecipients,
+        updatedAt: now,
+      };
+    } else {
+      chunk = {
+        chunkId: rawChunk.chunkId,
+        serverRunId: manifest.serverRunId,
+        shopId: manifest.shopId,
+        groupName: rawChunk.groupName || manifest.draft?.title || "KOCVIP",
+        capacity: rawChunk.capacity || 50,
+        status: rawChunk.status || "local_pending",
+        recipients: Array.isArray(rawChunk.recipients) ? rawChunk.recipients : [],
+        updatedAt: now,
+      };
+    }
     chunkStore.put(chunk);
   }
 
   await transactionDone(tx);
   manifest.chunks = rawChunks;
   return manifest;
+}
+
+export async function getManifest(serverRunId) {
+  if (!serverRunId) return null;
+  const run = await getOne("runs", serverRunId);
+  if (!run) return null;
+  const chunks = await listChunks(serverRunId);
+  return {
+    ...run,
+    chunks: chunks || [],
+  };
 }
 
 export async function listChunks(serverRunId) {
@@ -280,13 +325,19 @@ export async function saveCatalogProducts(shopId, products = []) {
       title: p.title || p.name || "",
       imageUrl: p.imageUrl || p.image || "",
       price: p.price || 0,
+      priceRange: p.priceRange || "",
+      promoRange: p.promoRange || "",
+      skuCount: p.skuCount || 0,
       stock: p.stock || 0,
       sales: p.sales || 0,
       orders28d: p.orders28d || 0,
       allTimeSales: p.allTimeSales || 0,
+      views28d: p.views28d || 0,
       revenue: p.revenue || 0,
       gmv28d: p.gmv28d || 0,
+      gmv28dFormatted: p.gmv28dFormatted || "",
       commissionRate: p.commissionRate || 10,
+      adsCommissionRate: p.adsCommissionRate || 0,
       skus: Array.isArray(p.skus) ? p.skus : [],
       isOnline: p.isOnline !== false,
       updatedAt: now,
@@ -296,16 +347,21 @@ export async function saveCatalogProducts(shopId, products = []) {
 }
 
 export async function getCatalogProducts(shopId) {
-  if (!shopId) return [];
-  const db = await openLocalInviteDb();
-  const tx = db.transaction("catalogProducts", "readonly");
-  const store = tx.objectStore("catalogProducts");
-  const index = store.index("shopId");
-  const list = await requestResult(index.getAll(IDBKeyRange.only(shopId)));
-  if (Array.isArray(list)) {
-    list.sort((a, b) => (b.sales || 0) - (a.sales || 0));
+  if (!shopId) return DEFAULT_SHOP_PRODUCTS || [];
+  try {
+    const db = await openLocalInviteDb();
+    const tx = db.transaction("catalogProducts", "readonly");
+    const store = tx.objectStore("catalogProducts");
+    const index = store.index("shopId");
+    const list = await requestResult(index.getAll(IDBKeyRange.only(shopId)));
+    if (Array.isArray(list) && list.length > 0) {
+      list.sort((a, b) => (b.sales || 0) - (a.sales || 0));
+      return list;
+    }
+  } catch (err) {
+    console.warn("[LocalDB] getCatalogProducts error, fallback default:", err);
   }
-  return list || [];
+  return DEFAULT_SHOP_PRODUCTS || [];
 }
 
 export async function getExportableKocs(payload = {}) {
@@ -395,13 +451,22 @@ export async function getRunHistory(payload = {}) {
       totalKocs = r.totalEligible || (r.draft?.recipients || []).length || 0;
     }
 
+    let runStatus = r.status;
+    const isAllProcessed = totalKocs > 0 && (sentCount + skippedCount + failedCount + waitingCount) >= totalKocs;
+    if (isAllProcessed && r.status !== "cancelled") {
+      runStatus = "completed";
+      if (r.status !== "completed") {
+        putOne("runs", { ...r, status: "completed", updatedAt: new Date().toISOString() }).catch(() => {});
+      }
+    }
+
     return {
       serverRunId: r.serverRunId,
       shopId: r.shopId || "",
       title: r.draft?.title || "Chiến dịch mời KOC",
       staff: r.draft?.staff || "",
       commission: r.draft?.commission || "",
-      status: r.status,
+      status: runStatus,
       totalKocs,
       sentCount,
       skippedCount,
@@ -564,6 +629,8 @@ export async function handleLocalInviteDbOperation(payload = {}) {
   switch (op) {
     case "saveManifest":
       return saveManifest(payload.manifest);
+    case "getManifest":
+      return getManifest(payload.serverRunId);
     case "listChunks":
       return listChunks(payload.serverRunId);
     case "getChunk":

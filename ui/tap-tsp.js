@@ -269,7 +269,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         const draft = {
           batchName: inputCampaignBatchName?.value || "",
           totalCommission: inputTotalCommission?.value || "14",
-          adsCommission: inputAdsCommission?.value || "5",
+          adsCommission: inputAdsCommission?.value || "3",
           skipHighCommission: chkSkipHighCommission?.checked ?? true,
           maxAllowedCommission: inputMaxAllowedCommission?.value || "15",
           enableSample: chkEnableSample?.checked ?? true,
@@ -499,44 +499,117 @@ document.addEventListener("DOMContentLoaded", async () => {
       return;
     }
 
-    productListContainer.innerHTML = filtered.map((p, idx) => {
+    const tableHeaderHtml = `
+      <div class="prod-table-head">
+        <div class="pcol pcol-check">#</div>
+        <div class="pcol pcol-prod">Sản phẩm</div>
+        <div class="pcol pcol-perf">Hiệu suất (28 ngày)</div>
+        <div class="pcol pcol-price">Giá bán lẻ</div>
+        <div class="pcol pcol-stock">Hàng có sẵn</div>
+        <div class="pcol pcol-comm">Hoa hồng</div>
+      </div>
+    `;
+
+    const rowsHtml = filtered.map((p, idx) => {
       const pStr = String(p.productId);
       const isSelected = selectedProductIds.has(pStr) || selectedProductIds.has(p.productId);
-      const priceText = p.price ? `${Number(p.price).toLocaleString("vi-VN")}₫` : "0₫";
-      const stockText = Number(p.stock || 0).toLocaleString("vi-VN");
-      const salesCount = Number(p.sales || p.allTimeSales || 0);
-      const salesText = salesCount >= 1000 ? `${(salesCount / 1000).toFixed(1)}k` : `${salesCount}`;
-      const skuPreview = p.skus && p.skus.length ? ` · SKU: ${p.skus.slice(0, 2).join(", ")}` : "";
 
-      const ordersBadge = p.orders28d > 0
-        ? `<b class="sales-tag" style="color: #D97706;">🔥 28N: ${Number(p.orders28d).toLocaleString('vi-VN')} đơn</b>`
-        : `<b class="sales-tag">🔥 Đã bán: ${salesText}</b>`;
+      // 1. Hiệu suất (28 ngày / tháng)
+      const ordersCount = Number(p.orders28d || 0);
+      const allSales = Number(p.sales || p.allTimeSales || 0);
+      const ordersFormatted = ordersCount > 0
+        ? `${ordersCount.toLocaleString("vi-VN")} món bán ra`
+        : (allSales > 0 ? `${allSales >= 1000 ? (allSales / 1000).toFixed(1) + 'k' : allSales} đã bán` : "0 món bán ra");
 
-      const commRate = p.commissionRate ? Number(p.commissionRate) : 10;
-      const adsRate = p.adsCommissionRate ? Number(p.adsCommissionRate) : 3;
+      let gmvFormatted = "Doanh số: --";
+      if (p.gmv28dFormatted) {
+        gmvFormatted = p.gmv28dFormatted.startsWith("Doanh số") ? p.gmv28dFormatted : `Doanh số: ${p.gmv28dFormatted}`;
+      } else if (p.gmv28d > 0) {
+        gmvFormatted = `Doanh số: ${Number(p.gmv28d).toLocaleString("vi-VN")}₫`;
+      } else if (p.revenue > 0) {
+        gmvFormatted = `Doanh số: ${Number(p.revenue).toLocaleString("vi-VN")}₫`;
+      }
+
+      const viewsCount = Number(p.views28d || 0);
+      const viewsFormatted = viewsCount > 0
+        ? `Lượt xem: ${viewsCount >= 1000 ? (viewsCount / 1000).toFixed(1) + 'k' : viewsCount.toLocaleString("vi-VN")}`
+        : "";
+
+      // 2. Giá bán lẻ & Giá khuyến mãi (chuẩn khoảng giá Seller Center)
+      const priceRangeFormatted = p.priceRange || (p.price ? `${Number(p.price).toLocaleString("vi-VN")}₫` : "--");
+      const promoRangeFormatted = p.promoRange ? (p.promoRange.startsWith("KM:") ? p.promoRange : `KM: ${p.promoRange}`) : "";
+
+      // 3. Tồn kho
+      const stockFormatted = Number(p.stock || 0).toLocaleString("vi-VN");
+
+      // 4. SKU & ID
+      const skuCount = Number(p.skuCount || (Array.isArray(p.skus) ? p.skus.length : 0));
+      const skuText = skuCount > 0 ? `(${skuCount} SKU)` : "";
+
+      // 5. Hoa hồng thường & Ads (ưu tiên tỷ lệ thực tế từ TikTok: 8%/12% thường, 3% Ads)
+      const commRegText = p.commissionRate != null ? `${p.commissionRate}%` : `${inputTotalCommission?.value || 8}%`;
+      const commAdsText = (p.adsCommissionRate != null && p.adsCommissionRate > 0) ? `${p.adsCommissionRate}%` : ((inputAdsCommission?.value && Number(inputAdsCommission.value) > 0) ? `${inputAdsCommission.value}%` : "3%");
 
       return `
         <label class="invite-product-row ${isSelected ? 'selected' : ''}" data-id="${pStr}">
-          <span class="product-stt">${idx + 1}</span>
-          <input type="checkbox" class="product-item-chk prod-chk" value="${pStr}" ${isSelected ? 'checked' : ''}>
-          ${p.imageUrl ? `<img src="${p.imageUrl}" alt="" loading="lazy">` : `<div class="invite-product-image-placeholder">📦</div>`}
-          <div class="product-row-info">
-            <strong title="${escapeHtml(p.title)}">${escapeHtml(p.title)}</strong>
-            <small>
-              <span class="param-item">ID ${pStr}${skuPreview}</span>
-              <span class="param-sep">·</span>
-              <span class="param-item">Kho: <b>${stockText}</b></span>
-              <span class="param-sep">·</span>
-              <span class="param-item" style="color:#059669; font-weight:700;">${priceText}</span>
-              <span class="param-sep">·</span>
-              <span class="param-item">${ordersBadge}</span>
-              <span class="param-sep">·</span>
-              <span class="comm-tag">HH: ${commRate}% · Ads: ${adsRate}%</span>
-            </small>
+          <div class="pcol pcol-check">
+            <span class="product-stt">${idx + 1}</span>
+            <input type="checkbox" class="product-item-chk prod-chk" value="${pStr}" ${isSelected ? 'checked' : ''}>
+          </div>
+          <div class="pcol pcol-prod" title="${escapeHtml(p.title)}">
+            ${p.imageUrl ? `<img src="${p.imageUrl}" alt="" class="prod-thumb" loading="lazy">` : `<div class="invite-product-image-placeholder">📦</div>`}
+            <div class="prod-title-group">
+              <strong class="prod-title-text">${escapeHtml(p.title)}</strong>
+              <div class="prod-meta-line">
+                <span class="prod-copy-id" data-id="${pStr}" title="Click để copy Product ID">ID: ${pStr}</span>
+                ${skuText ? `<span class="prod-sku-count">${skuText}</span>` : ""}
+              </div>
+            </div>
+          </div>
+          <div class="pcol pcol-perf">
+            <div class="perf-orders">${ordersFormatted}</div>
+            <div class="perf-gmv" title="Doanh số tháng">${gmvFormatted}</div>
+            ${viewsFormatted ? `<div class="perf-views">${viewsFormatted}</div>` : ""}
+          </div>
+          <div class="pcol pcol-price">
+            <div class="price-range-val">${priceRangeFormatted}</div>
+            ${promoRangeFormatted ? `<div class="price-promo-val" title="Khuyến mãi">${promoRangeFormatted}</div>` : ""}
+          </div>
+          <div class="pcol pcol-stock">
+            <span class="stock-val">${stockFormatted}</span>
+          </div>
+          <div class="pcol pcol-comm">
+            <div class="comm-line reg">Thường: <b>${commRegText}</b></div>
+            <div class="comm-line ads">Ads: <b>${commAdsText}</b></div>
           </div>
         </label>
       `;
     }).join("");
+
+    productListContainer.innerHTML = `
+      <div class="prod-table-wrap">
+        ${tableHeaderHtml}
+        <div class="prod-table-body">
+          ${rowsHtml}
+        </div>
+      </div>
+    `;
+
+    // Sự kiện copy ID nhanh
+    productListContainer.querySelectorAll(".prod-copy-id").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const pid = btn.dataset.id;
+        if (pid && navigator.clipboard) {
+          navigator.clipboard.writeText(pid).then(() => {
+            const old = btn.textContent;
+            btn.textContent = "✓ Đã copy";
+            setTimeout(() => { btn.textContent = old; }, 1200);
+          }).catch(() => {});
+        }
+      });
+    });
 
     // Sự kiện tích chọn sản phẩm
     productListContainer.querySelectorAll(".prod-chk").forEach(chk => {
@@ -611,17 +684,20 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (productCommissionMap.has(pStr)) {
       const cfg = productCommissionMap.get(pStr);
       return {
-        commission: Number(cfg.commission ?? (inputTotalCommission ? inputTotalCommission.value : 14)) || 14,
-        adsCommission: Number(cfg.adsCommission ?? (inputAdsCommission ? inputAdsCommission.value : 5)) || 5,
+        commission: Number(cfg.commission ?? (inputTotalCommission ? inputTotalCommission.value : 8)) || 8,
+        adsCommission: Number(cfg.adsCommission ?? (inputAdsCommission ? inputAdsCommission.value : 3)) || 3,
         adsEnabled: cfg.adsEnabled !== false,
       };
     }
-    const defaultStd = Math.max(1, Number(inputTotalCommission ? inputTotalCommission.value : 14) || 14);
-    const defaultAds = Number(inputAdsCommission ? inputAdsCommission.value : 5) || 5;
+    const prod = allProducts.find(x => String(x.productId || x.id) === pStr);
+    const prodComm = prod?.commissionRate != null ? Number(prod.commissionRate) : Math.max(1, Number(inputTotalCommission ? inputTotalCommission.value : 8) || 8);
+    const prodAds = (prod?.adsCommissionRate != null && prod.adsCommissionRate > 0)
+      ? Number(prod.adsCommissionRate)
+      : (Number(inputAdsCommission ? inputAdsCommission.value : 3) || 3);
     return {
-      commission: defaultStd,
-      adsCommission: defaultAds,
-      adsEnabled: defaultAds > 0,
+      commission: prodComm,
+      adsCommission: prodAds,
+      adsEnabled: prodAds > 0,
     };
   }
 
@@ -1451,7 +1527,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     const totRate = inputTotalCommission?.value || 14;
-    const adsRate = inputAdsCommission?.value || 5;
+    const adsRate = inputAdsCommission?.value || 3;
     if (previewCommissionRate) {
       previewCommissionRate.textContent = `${totRate}% (Ads: ${adsRate}%)`;
     }
@@ -1567,7 +1643,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     const totalRate = parseFloat(inputTotalCommission?.value || 14);
-    const adsRate = parseFloat(inputAdsCommission?.value || 5);
+    const adsRate = parseFloat(inputAdsCommission?.value || 3);
     const quota = chkEnableSample?.checked ? Number(inputSampleQuota?.value || 0) : 0;
     const skipHigh = chkSkipHighCommission?.checked;
     const maxAllowedRate = Number(inputMaxAllowedCommission?.value || 15);

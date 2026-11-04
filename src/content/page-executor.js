@@ -59,7 +59,13 @@
     ["/api/v1/affiliate/campaign/contact_info/get", "GET"],
     ["/api/v1/affiliate/campaign/register", "POST"],
     ["/api/v1/affiliate/campaign/search", "GET"],
-    ["/api/v1/affiliate/campaign/registered_products/get", "GET"]
+    ["/api/v1/affiliate/campaign/registered_products/get", "GET"],
+    // Open Collaboration (Cộng tác mở) Endpoints
+    ["/api/v1/affiliate/open_collaboration/promote_products/list", "POST"],
+    ["/api/v1/affiliate/open_collaboration/promote_products/count", "GET"],
+    ["/api/v1/affiliate/open_collaboration/ad/account_info/get", "GET"],
+    ["/api/v1/affiliate/open_collaboration/creator_application/search", "POST"],
+    ["/api/v1/affiliate/open_collaboration/opt_in/card/get", "POST"]
   ]);
 
   function cookieValue(name) {
@@ -218,23 +224,51 @@
     const text = await response.text();
     let body;
     let parsedJson = true;
+    function tryDecodeBase64Payload(raw) {
+      if (!raw || typeof raw !== "string") return null;
+      let trimmed = raw.trim();
+      if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+        try { trimmed = JSON.parse(trimmed); } catch (_) { trimmed = trimmed.slice(1, -1); }
+      }
+      if (trimmed && (trimmed.startsWith("eyJ") || /^[A-Za-z0-9+/=_-]{20,}$/.test(trimmed))) {
+        try {
+          const normalized = trimmed.replace(/-/g, "+").replace(/_/g, "/");
+          const binaryStr = atob(normalized);
+          const bytes = new Uint8Array(binaryStr.length);
+          for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+          const parsed = JSON.parse(new TextDecoder("utf-8").decode(bytes));
+          if (parsed && typeof parsed === "object") return parsed;
+        } catch (_) {}
+      }
+      return null;
+    }
     try {
       body = JSON.parse(text);
+      if (typeof body === "string") {
+        const decoded = tryDecodeBase64Payload(body);
+        if (decoded) body = decoded;
+      }
     } catch {
-      parsedJson = false;
-      body = {
-        code: -1,
-        nonJson: true,
-        retryable: response.status >= 500,
-        httpStatus: response.status,
-        contentType: response.headers.get("content-type") || "",
-        message: response.status === 404
-          ? `Đường dẫn API TikTok không tồn tại trên trang này (HTTP 404). Vui lòng đảm bảo đang chạy trên tab TikTok Affiliate.`
-          : `TikTok trả phản hồi không hợp lệ (HTTP ${response.status || 0}); hệ thống sẽ giảm tốc và thử lại.`,
-      };
+      const decodedJson = tryDecodeBase64Payload(text);
+      if (decodedJson && typeof decodedJson === "object") {
+        body = decodedJson;
+        parsedJson = true;
+      } else {
+        parsedJson = false;
+        body = {
+          code: -1,
+          nonJson: true,
+          retryable: (response?.status || 0) >= 500,
+          httpStatus: response?.status || 0,
+          contentType: response?.headers?.get?.("content-type") || "",
+          message: response?.status === 404
+            ? `Đường dẫn API TikTok không tồn tại trên trang này (HTTP 404). Vui lòng đảm bảo đang chạy trên tab TikTok Affiliate.`
+            : `TikTok trả phản hồi không hợp lệ (HTTP ${response?.status || 0}); hệ thống sẽ giảm tốc và thử lại.`,
+        };
+      }
     }
 
-    const verifyHeader = response.headers.get("bdturing-verify") || "";
+    const verifyHeader = response?.headers?.get?.("bdturing-verify") || "";
     const msgLower = String(body.message || "").toLowerCase();
     const rawLower = parsedJson ? "" : String(text || "").slice(0, 12000).toLowerCase();
 
@@ -333,12 +367,18 @@
       return { sent: false, status: "skipped_unavailable", code: entranceBody?.code, showStatus, message: entranceBody?.message || "TikTok không cho phép nhắn KOC này" };
     }
 
+    const sendCard = request.sendCard !== false;
+    const sendText = request.sendText !== false;
+    if (!sendCard && !sendText) {
+      return { sent: true, status: "skipped_no_mode", message: "Không chọn gửi thẻ hay text" };
+    }
+
     let content = normalizeTikTokImText(request.content);
     const invitationGroupId = String(request.invitationGroupId || request.groupId || "").trim();
-    if (request.usePlatformTemplate === true && !invitationGroupId) {
+    if (sendCard && !invitationGroupId) {
       throw new Error("KOC chưa có mã lời mời thành công để tạo thẻ TikTok");
     }
-    if (!content && request.usePlatformTemplate === true) {
+    if (sendText && !content && request.usePlatformTemplate === true) {
       const generated = await executeRequest({
         method: "POST",
         path: "/api/v1/oec/affiliate/seller/im/template/message",
@@ -355,7 +395,7 @@
       }
       content = normalizeTikTokImText(generated.body?.content || generated.body?.data?.content);
     }
-    if (!content) throw new Error("TikTok không tạo được nội dung tin nhắn");
+    if (sendText && !content) throw new Error("TikTok không tạo được nội dung tin nhắn");
 
     const sdk = findTikTokImSdkContext();
     if (!sdk || (sdk.sdkStatus !== undefined && Number(sdk.sdkStatus) !== 2 && Number(sdk.sdkStatus) !== 1 && sdk.sdkStatus !== "ready")) {
@@ -363,7 +403,7 @@
     }
 
     const cardClientMessageId = `${clientMessageId.slice(0, 73)}_card`.slice(0, 80);
-    const invitationCard = invitationGroupId ? {
+    const invitationCard = (sendCard && invitationGroupId) ? {
       content: "[target_plan_card]",
       messageType: "targetPlan",
       ext: {
@@ -374,11 +414,11 @@
       },
     } : null;
 
-    const textMessage = {
+    const textMessage = (sendText && content) ? {
       content,
       messageType: "text",
       ext: { type: "text", "s:client_message_id": clientMessageId },
-    };
+    } : null;
 
     if (sdk.sendMessageToMultiUser) {
       const sendMulti = async message => {
@@ -390,12 +430,11 @@
         return Array.isArray(failed) && failed.length === 0;
       };
 
-      // TẦNG 1: Gửi thẻ Native widget targetPlan trước
+      // TẦNG 1: Gửi thẻ Native widget targetPlan trước nếu có bật
       let cardSent = false;
       if (invitationCard) {
         cardSent = await sendMulti(invitationCard);
         if (!cardSent) {
-          // Thẻ lỗi -> DỪNG NGAY, KHÔNG GỬI TIN TEXT RỜI RẠC
           return {
             sent: false,
             cardSent: false,
@@ -409,9 +448,12 @@
         }
       }
 
-      // TẦNG 2: Chỉ khi thẻ thành công (hoặc không có thẻ), mới gửi tin nhắn text đi kèm
-      const textSent = await sendMulti(textMessage);
-      const sent = textSent && (!invitationCard || cardSent);
+      // TẦNG 2: Gửi tin nhắn text nếu có bật
+      let textSent = false;
+      if (textMessage) {
+        textSent = await sendMulti(textMessage);
+      }
+      const sent = (invitationCard ? cardSent : true) && (textMessage ? textSent : true);
       return {
         sent,
         cardSent,
@@ -420,7 +462,7 @@
         creatorId,
         clientMessageId,
         renderedMessage: content,
-        message: sent ? "" : "Gửi tin nhắn text thất bại sau khi đã gửi thẻ",
+        message: sent ? "" : "Gửi tin nhắn text thất bại",
       };
     }
 
@@ -438,7 +480,7 @@
     );
     if (!conversationId) throw new Error("TikTok không tạo được hội thoại với KOC");
 
-    // TẦNG 1: Gửi thẻ lời mời trước (nhánh sendMessage)
+    // TẦNG 1: Gửi thẻ lời mời trước nếu có bật
     let cardSent = false;
     if (invitationCard) {
       cardSent = await sdk.sendMessage(conversationId, {
@@ -448,7 +490,6 @@
       }, false);
 
       if (!cardSent) {
-        // Thẻ lỗi -> DỪNG NGAY, KHÔNG GỬI TIN TEXT
         return {
           sent: false,
           cardSent: false,
@@ -463,23 +504,27 @@
       }
     }
 
-    // TẦNG 2: Chỉ gửi text khi thẻ đã gửi thành công
-    const textSent = await sdk.sendMessage(conversationId, {
-      clientId: clientMessageId,
-      content,
-      ext: { type: "text", "s:client_message_id": clientMessageId },
-    }, false);
+    // TẦNG 2: Gửi text nếu có bật
+    let textSent = false;
+    if (textMessage) {
+      textSent = await sdk.sendMessage(conversationId, {
+        clientId: clientMessageId,
+        content,
+        ext: { type: "text", "s:client_message_id": clientMessageId },
+      }, false);
+    }
 
+    const sent = (invitationCard ? cardSent === true : true) && (textMessage ? textSent === true : true);
     return {
-      sent: textSent === true && (!invitationCard || cardSent === true),
+      sent,
       cardSent,
       textSent: textSent === true,
-      status: textSent === true && (!invitationCard || cardSent === true) ? "sent" : "failed",
+      status: sent ? "sent" : "failed",
       creatorId,
       conversationId,
       clientMessageId,
       renderedMessage: content,
-      message: textSent === true ? "" : "Gửi tin nhắn text thất bại",
+      message: sent ? "" : "Gửi tin nhắn text thất bại",
     };
   }
 
@@ -528,9 +573,9 @@
         type: "result",
         requestId,
         bridgeNonce,
-        ok: response.ok && !body?.captchaRequired,
-        httpStatus: response.status,
-        retryAfter: response.headers.get("Retry-After") || "",
+        ok: Boolean(response?.ok) && !body?.captchaRequired,
+        httpStatus: response?.status || 0,
+        retryAfter: response?.headers?.get?.("Retry-After") || "",
         body,
       }, window.location.origin);
     } catch (error) {

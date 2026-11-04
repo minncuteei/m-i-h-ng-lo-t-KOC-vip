@@ -29,7 +29,8 @@
     "tabs",
     "scripting",
     "alarms",
-    "notifications"
+    "notifications",
+    "cookies"
   ],
   "web_accessible_resources": [
     {

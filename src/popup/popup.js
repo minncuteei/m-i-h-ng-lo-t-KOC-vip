@@ -48,8 +48,17 @@ document.addEventListener("DOMContentLoaded", async () => {
         try {
           const urlObj = new URL(activeTikTokTab.url);
           shopId = urlObj.searchParams.get("shop_id") || urlObj.searchParams.get("oec_seller_id") || "";
-          const saved = await chrome.storage.local.get(["kocvip_shop_name"]);
-          shopName = sanitizeShopName(saved?.kocvip_shop_name || "");
+          const KNOWN_SHOP_NAMES = {
+            "7496005154096384668": "Hannah-Seyo HCM",
+            "7495640849659693211": "Hannah-Seyo Việt Nam",
+          };
+          if (shopId && KNOWN_SHOP_NAMES[shopId]) {
+            shopName = KNOWN_SHOP_NAMES[shopId];
+          } else {
+            const saved = await chrome.storage.local.get([`kocvip_shop_name_${shopId}`, "kocvip_shop_name"]);
+            const raw = saved?.[`kocvip_shop_name_${shopId}`] || saved?.kocvip_shop_name || "";
+            shopName = (raw === "99+" || raw.startsWith("99")) ? "" : sanitizeShopName(raw);
+          }
         } catch {}
 
         if (shopName) {
