@@ -100,6 +100,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const btnConfirmLoadFromServerHub = document.getElementById("btnConfirmLoadFromServerHub");
   const hubCurrentShopText = document.getElementById("hubCurrentShopText");
   const hubCategorySelect = document.getElementById("hubCategorySelect");
+  const hubQuantityInput = document.getElementById("hubQuantityInput");
   const hubQuantitySelect = document.getElementById("hubQuantitySelect");
   const chkHubCleanOnly = document.getElementById("chkHubCleanOnly");
   const hubPreviewStatusText = document.getElementById("hubPreviewStatusText");
@@ -6112,12 +6113,18 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   let hubPreviewDebounce = null;
+  function getHubRequestedQuantity() {
+    const rawVal = hubQuantityInput?.value || hubQuantitySelect?.value || "2000";
+    const qty = parseInt(rawVal, 10);
+    return isNaN(qty) || qty <= 0 ? 2000 : qty;
+  }
+
   function refreshHubPreview() {
     if (hubPreviewDebounce) clearTimeout(hubPreviewDebounce);
     hubPreviewDebounce = setTimeout(async () => {
       const { shopId } = getActiveShopInfoForHub();
       const cat = (hubCategorySelect?.value || "all").trim();
-      const qty = parseInt(hubQuantitySelect?.value || "500", 10);
+      const qty = getHubRequestedQuantity();
       const cleanOnly = chkHubCleanOnly ? chkHubCleanOnly.checked : true;
 
       if (hubPreviewStatusText) {
@@ -6164,13 +6171,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   async function confirmLoadFromServerHub() {
     const { shopId, shopName } = getActiveShopInfoForHub();
     const cat = (hubCategorySelect?.value || "all").trim();
-    const qty = parseInt(hubQuantitySelect?.value || "500", 10);
+    const qty = getHubRequestedQuantity();
     const cleanOnly = chkHubCleanOnly ? chkHubCleanOnly.checked : true;
 
     if (!btnConfirmLoadFromServerHub) return;
     btnConfirmLoadFromServerHub.disabled = true;
     const oldBtnHtml = btnConfirmLoadFromServerHub.innerHTML;
-    btnConfirmLoadFromServerHub.innerHTML = `<span>⏳ Đang tải ${qty} KOC từ Server...</span>`;
+    btnConfirmLoadFromServerHub.innerHTML = `<span>⏳ Đang tải ${formatNumberVN(qty)} KOC từ Server...</span>`;
 
     try {
       const queryParams = new URLSearchParams({
@@ -6261,7 +6268,17 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (btnConfirmLoadFromServerHub) btnConfirmLoadFromServerHub.addEventListener("click", confirmLoadFromServerHub);
 
   if (hubCategorySelect) hubCategorySelect.addEventListener("change", refreshHubPreview);
-  if (hubQuantitySelect) hubQuantitySelect.addEventListener("change", refreshHubPreview);
+  if (hubQuantitySelect) {
+    hubQuantitySelect.addEventListener("change", () => {
+      if (hubQuantityInput && hubQuantitySelect.value) {
+        hubQuantityInput.value = hubQuantitySelect.value;
+      }
+      refreshHubPreview();
+    });
+  }
+  if (hubQuantityInput) {
+    hubQuantityInput.addEventListener("input", refreshHubPreview);
+  }
   if (chkHubCleanOnly) chkHubCleanOnly.addEventListener("change", refreshHubPreview);
 
   // Hàm nạp KOC từ bên ngoài (Tool Tổng hợp KOC Nhatminh Booking)
@@ -6601,8 +6618,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       chkKocTableSelectAllMaster.checked = allSelected && filtered.length > 0;
     }
 
-    // Hiển thị tối đa 500 KOC trên 1 view để đảm bảo mượt mà 60fps
-    const displayList = filtered.slice(0, 500);
+    // Hiển thị danh sách KOC (lên đến 5.000 KOC)
+    const displayList = filtered.slice(0, 5000);
 
     const rowsHtml = displayList.map((k, idx) => {
       const key = getKocKey(k);
@@ -6692,7 +6709,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       const resp = await fetch("http://localhost:8080/api/v1/koc/score", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keys: keys.slice(0, 5000) }),
+        body: JSON.stringify({ keys: keys.slice(0, 20000) }),
       });
 
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
