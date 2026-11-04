@@ -544,7 +544,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
       // 4. SKU & ID
       const skuCount = Number(p.skuCount || (Array.isArray(p.skus) ? p.skus.length : 0));
-      const skuText = skuCount > 0 ? `(${skuCount} SKU)` : "";
+      const skuText = skuCount > 0 ? `${skuCount} SKU` : "";
 
       // 5. Hoa hồng thường & Ads (ưu tiên tỷ lệ thực tế từ TikTok: 8%/12% thường, 3% Ads)
       const commRegText = p.commissionRate != null ? `${p.commissionRate}%` : `${inputTotalCommission?.value || 8}%`;
@@ -562,8 +562,8 @@ document.addEventListener("DOMContentLoaded", async () => {
               <strong class="prod-title-text">${escapeHtml(p.title)}</strong>
               <div class="prod-meta-line">
                 <span class="prod-copy-id" data-id="${pStr}" title="Click để copy Product ID">ID: ${pStr}</span>
-                ${skuText ? `<span class="prod-sku-count">${skuText}</span>` : ""}
               </div>
+              ${skuText ? `<div class="prod-sku-line"><span class="prod-sku-count" title="${(p.skus || []).join(', ') || ''}">${skuText}</span></div>` : ""}
             </div>
           </div>
           <div class="pcol pcol-perf">

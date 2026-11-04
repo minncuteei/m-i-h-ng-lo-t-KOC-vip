@@ -883,24 +883,24 @@ input[type="email"] {
 }
 
 .prod-thumb {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   object-fit: cover;
-  border-radius: 3px;
+  border-radius: 4px;
   border: 1px solid var(--line);
   flex-shrink: 0;
 }
 
 .invite-product-image-placeholder {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   background: var(--surface-2);
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: 13px;
   flex-shrink: 0;
 }
 
@@ -946,13 +946,25 @@ input[type="email"] {
   text-decoration: underline;
 }
 
+.prod-sku-line {
+  display: flex;
+  align-items: center;
+  margin-top: 1px;
+  line-height: 1.1;
+}
+
 .prod-sku-count {
-  color: #64748B;
+  display: inline-flex;
+  align-items: center;
+  color: #475569;
   background: #F1F5F9;
-  padding: 0 3px;
+  border: 1px solid #E2E8F0;
+  padding: 0 4px;
   border-radius: 3px;
   font-size: 8.5px;
   font-weight: 600;
+  line-height: 13px;
+  white-space: nowrap;
 }
 
 .pcol-perf {
