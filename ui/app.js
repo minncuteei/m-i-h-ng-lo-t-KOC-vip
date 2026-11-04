@@ -2088,7 +2088,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       };
     }
     const defaultStd = Math.max(1, Number(inputCommission ? inputCommission.value : 8) || 8);
-    const prod = allProducts.find(x => String(x.productId || x.id) === pStr);
+    const prodList = (typeof rawProducts !== "undefined" && Array.isArray(rawProducts)) ? rawProducts : [];
+    const prod = prodList.find(x => String(x.productId || x.id) === pStr);
     const prodComm = prod?.commissionRate != null ? Number(prod.commissionRate) : defaultStd;
     const prodAds = (prod?.adsCommissionRate != null && prod.adsCommissionRate > 0)
       ? Number(prod.adsCommissionRate)

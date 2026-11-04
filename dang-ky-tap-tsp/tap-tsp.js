@@ -689,7 +689,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         adsEnabled: cfg.adsEnabled !== false,
       };
     }
-    const prod = allProducts.find(x => String(x.productId || x.id) === pStr);
+    const prodList = (typeof rawProducts !== "undefined" && Array.isArray(rawProducts)) ? rawProducts : [];
+    const prod = prodList.find(x => String(x.productId || x.id) === pStr);
     const prodComm = prod?.commissionRate != null ? Number(prod.commissionRate) : Math.max(1, Number(inputTotalCommission ? inputTotalCommission.value : 8) || 8);
     const prodAds = (prod?.adsCommissionRate != null && prod.adsCommissionRate > 0)
       ? Number(prod.adsCommissionRate)
