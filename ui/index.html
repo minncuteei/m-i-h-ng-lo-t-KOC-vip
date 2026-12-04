@@ -93,9 +93,13 @@
         </div>
 
         <div class="dialog-grid">
-          <label>
+          <label style="position: relative;" id="labelExpiresAt">
             <span>Có hiệu lực đến</span>
-            <input type="date" id="inputExpiresAt">
+            <div class="arco-date-input-wrap" id="datePickerTriggerWrap">
+              <input type="text" id="inputExpiresAt" readonly placeholder="DD/MM/YYYY" style="cursor: pointer; background: #ffffff;">
+              <span class="arco-date-input-icon">📅</span>
+            </div>
+            <div class="core-picker-container" id="arcoDatePickerPopover" style="display: none;"></div>
           </label>
           <label>
             <span>Loại nội dung ưu tiên</span>
@@ -113,7 +117,6 @@
           <button type="button" data-months="3">3 tháng</button>
           <button type="button" data-months="6">6 tháng</button>
           <button type="button" data-months="12">1 năm</button>
-          <button type="button" data-permanent="true" id="btnPermanentDate" style="font-weight:700;color:#059669;background:#ecfdf5;border:1px solid #a7f3d0;" title="Thời hạn tối đa không giới hạn">♾️ Vĩnh viễn</button>
         </div>
 
         <!-- Hoa hồng -->
@@ -240,7 +243,7 @@
           </label>
           <div class="product-filter-dropdowns">
             <select id="selectProductSort" title="Sắp xếp sản phẩm">
-              <option value="sales:desc" selected>🔥 Bán nhiều nhất</option>
+              <option value="sales:desc" selected>🔥 Hiệu suất cao nhất</option>
               <option value="revenue:desc">💰 Doanh thu cao (GMV)</option>
               <option value="stock:desc">📦 Tồn kho nhiều</option>
               <option value="title:asc">🔤 Tên A-Z</option>
@@ -338,7 +341,7 @@
           <div style="display: flex; gap: 8px; align-items: center;">
             <label class="secondary-button-sm" style="cursor: pointer;">
               📁 Nạp file
-              <input type="file" id="kocDrawerFileInput" accept=".xlsx, .xls, .csv, .txt" hidden>
+              <input type="file" id="kocDrawerFileInput" accept=".xlsx, .xls, .csv, .txt" multiple hidden>
             </label>
             <button type="button" id="btnExportPastKocs" class="secondary-button-sm"
               title="Xuất toàn bộ KOC đã mời trong lịch sử ra Excel">
@@ -376,6 +379,7 @@
           <div style="display: flex; gap: 8px; align-items: center;">
             <button type="button" id="btnHistoryRefresh" class="secondary-button-sm" title="Làm mới danh sách">🔄 Làm
               mới</button>
+            <button type="button" id="btnHistorySyncServer" class="secondary-button-sm" title="Đồng bộ lại toàn bộ lịch sử đợt mời từ Server Hub">☁️ Đồng bộ Server</button>
             <button type="button" id="btnExportAllHistoryExcel" class="secondary-button-sm btn-excel-green"
               title="Xuất toàn bộ KOC trong lịch sử ra 1 file Excel tổng hợp">📊 Xuất tất cả lịch sử</button>
           </div>
@@ -428,17 +432,20 @@
 
 
       <div class="metrics-row">
-        <div class="metric-box success">
+        <div class="metric-box success clickable" id="metricBoxSent" title="Bấm để mở danh sách KOC thành công">
           <span class="label" id="mSentLabel">Thành công</span>
           <strong id="mSent">0</strong>
+          <span class="metric-inspect-hint">🔍 Bấm xem chi tiết</span>
         </div>
-        <div class="metric-box warning">
+        <div class="metric-box warning clickable" id="metricBoxSkipped" title="Bấm để mở danh sách KOC bị trùng / bỏ qua">
           <span class="label">Bị trùng / Bỏ qua</span>
           <strong id="mSkipped">0</strong>
+          <span class="metric-inspect-hint">🔍 Bấm xem chi tiết</span>
         </div>
-        <div class="metric-box danger">
+        <div class="metric-box danger clickable" id="metricBoxFailed" title="Bấm để mở danh sách KOC bị lỗi">
           <span class="label">Lỗi</span>
           <strong id="mFailed">0</strong>
+          <span class="metric-inspect-hint">🔍 Bấm xem chi tiết</span>
         </div>
       </div>
 
@@ -453,21 +460,89 @@
         </div>
       </div>
 
-      <!-- Top lý do KOC không thành công / bỏ qua (Chuẩn UX Booking) -->
-      <div id="execTopReasonsBox" class="top-reasons-box" hidden>
+      <!-- Khung Trắng Chi Tiết KOC Thành Công / Bị Trùng / Lỗi (Ưu tiên Thành công theo yêu cầu) -->
+      <div id="execDetailInspectorBox" class="exec-detail-inspector">
+        <div class="inspector-header">
+          <div class="inspector-tabs">
+            <button type="button" class="inspector-tab active" data-tab="sent" id="tabInspSent">
+              <span class="tab-dot dot-success"></span>
+              <span class="tab-name">Thành công</span>
+              <span class="tab-badge badge-success" id="inspCountSent">0</span>
+            </button>
+            <button type="button" class="inspector-tab" data-tab="skipped" id="tabInspSkipped">
+              <span class="tab-dot dot-warning"></span>
+              <span class="tab-name">Bị trùng / Bỏ qua</span>
+              <span class="tab-badge badge-warning" id="inspCountSkipped">0</span>
+            </button>
+            <button type="button" class="inspector-tab" data-tab="failed" id="tabInspFailed">
+              <span class="tab-dot dot-danger"></span>
+              <span class="tab-name">Bị lỗi</span>
+              <span class="tab-badge badge-danger" id="inspCountFailed">0</span>
+            </button>
+            <button type="button" class="inspector-tab" data-tab="all" id="tabInspAll">
+              <span class="tab-name">Tất cả KOC</span>
+              <span class="tab-badge badge-muted" id="inspCountAll">0</span>
+            </button>
+          </div>
+          <div class="inspector-actions">
+            <div class="inspector-search-wrap">
+              <input type="text" id="inspSearchInput" placeholder="🔍 Tìm KOC, nhóm, lý do lỗi..." class="inspector-search-input">
+            </div>
+            <button type="button" id="btnCopyInspectorList" class="secondary-button-sm" title="Sao chép toàn bộ username/ID của các KOC đang lọc vào clipboard" style="font-weight: 600; background: #f8fafc; border: 1px solid #cbd5e1; cursor: pointer;">
+              📋 Copy (<span id="inspCopyCount">0</span> KOC)
+            </button>
+            <button type="button" id="btnCloseInspector" class="inspector-close-btn" title="Thu gọn bảng chi tiết">✕ Thu gọn</button>
+          </div>
+        </div>
+
+        <!-- Khối thống kê lý do nổi bật (Top reasons summary) -->
+        <div id="inspReasonsSummary" class="inspector-summary-banner" hidden>
+          <span class="summary-icon">📌</span>
+          <div class="summary-content" id="inspReasonsSummaryText"></div>
+        </div>
+
+        <!-- Bảng danh sách chi tiết KOC -->
+        <div class="inspector-table-container">
+          <table class="inspector-table">
+            <thead>
+              <tr>
+                <th style="width: 42px; text-align: center;">#</th>
+                <th style="width: 220px;">KOC / Username</th>
+                <th style="width: 175px;">Creator OEC ID</th>
+                <th style="width: 220px;">Chiến dịch / Nhóm</th>
+                <th>Trạng thái & Chi tiết lý do</th>
+                <th style="width: 60px; text-align: center;">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="inspTableTbody">
+              <!-- Render động -->
+            </tbody>
+          </table>
+          <div id="inspEmptyState" class="inspector-empty" hidden>
+            Không có KOC nào trong mục này
+          </div>
+        </div>
+      </div>
+
+      <!-- Backward compatibility top reasons box -->
+      <div id="execTopReasonsBox" class="top-reasons-box" style="display: none;" hidden>
         <div class="top-reasons-title">📌 Thống kê lý do KOC không thành công / bỏ qua:</div>
         <ul id="execTopReasonsList" class="top-reasons-list"></ul>
       </div>
 
       <!-- Dòng tiêu đề dóng cột 2 bên -->
       <div class="exec-log-header-row">
-        <div class="exec-log-header-col success-col-header">
+        <div class="exec-log-header-col success-col-header clickable" id="headerColSuccess" title="Bấm để lọc xem chi tiết KOC thành công">
           <span>🟢 MỜI THÀNH CÔNG (TẠO NHÓM & TIẾN ĐỘ)</span>
           <span id="execSuccessCountBadge" class="log-badge-success">0 KOC</span>
         </div>
-        <div class="exec-log-header-col fail-col-header">
+        <div class="exec-log-header-col fail-col-header clickable" id="headerColFail" title="Bấm để lọc xem chi tiết KOC bị trùng & lỗi">
           <span>🔴 BỊ TRÙNG & LỖI</span>
           <span id="execFailCountBadge" class="log-badge-danger">0 KOC</span>
+        </div>
+        <div class="exec-log-header-actions" style="display: flex; gap: 6px; align-items: center; margin-left: auto;">
+          <button type="button" id="btnToggleLogScroll" class="log-ctrl-btn" title="Bật / Tạm dừng tự động cuộn dòng log mới nhất">⏸️ Tự động cuộn: BẬT</button>
+          <button type="button" id="btnCopyColLogs" class="log-ctrl-btn" title="Sao chép toàn bộ dòng log ra clipboard">📋 Copy Log</button>
         </div>
       </div>
 

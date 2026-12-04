@@ -503,7 +503,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       <div class="prod-table-head">
         <div class="pcol pcol-check">#</div>
         <div class="pcol pcol-prod">Sản phẩm</div>
-        <div class="pcol pcol-perf">Hiệu suất (28 ngày)</div>
+        <div class="pcol pcol-perf" title="Hiệu suất bán hàng & doanh số 28 ngày qua (Đơn hàng, Doanh thu GMV, Lượt xem)">Hiệu suất</div>
         <div class="pcol pcol-price">Giá bán lẻ</div>
         <div class="pcol pcol-stock">Hàng có sẵn</div>
         <div class="pcol pcol-comm">Hoa hồng</div>

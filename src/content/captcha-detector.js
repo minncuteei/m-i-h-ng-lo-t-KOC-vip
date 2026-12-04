@@ -80,7 +80,16 @@
 
   function playAlertBeep() {
     try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (typeof navigator !== "undefined" && navigator.userActivation && !navigator.userActivation.hasBeenActive) {
+        return;
+      }
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      if (ctx.state === "suspended") {
+        ctx.close().catch(() => {});
+        return;
+      }
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = "sine";
@@ -92,6 +101,9 @@
       gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.35);
+      setTimeout(() => {
+        try { ctx.close().catch(() => {}); } catch {}
+      }, 400);
     } catch {}
   }
 

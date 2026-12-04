@@ -26,14 +26,16 @@ async function ensureScriptsInTab(tabId) {
       });
     });
   } catch (e) {
-    console.warn("[KOC VIP] executeScript page-executor error:", e);
+    if (!/context invalidated|tab was closed|No frame with id/i.test(String(e?.message || e))) {
+      console.warn("[KOC VIP] executeScript page-executor error:", e);
+    }
   }
 
   // Luôn đảm bảo content scripts chạy trong ISOLATED world ở frame 0
   try {
     await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
-      files: ["src/content/captcha-detector.js", "src/content/local-invite-executor.js"],
+      files: ["koc-vip/src/content/captcha-detector.js", "src/content/local-invite-executor.js"],
     }).catch(async () => {
       await chrome.scripting.executeScript({
         target: { tabId, frameIds: [0] },
@@ -41,7 +43,9 @@ async function ensureScriptsInTab(tabId) {
       });
     });
   } catch (e) {
-    console.warn("[KOC VIP] executeScript content scripts error:", e);
+    if (!/context invalidated|tab was closed|No frame with id/i.test(String(e?.message || e))) {
+      console.warn("[KOC VIP] executeScript content scripts error:", e);
+    }
   }
 
   await new Promise(r => setTimeout(r, 100));
@@ -432,7 +436,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const FORBIDDEN_SHOP_NAMES = [
     "99+", "99", "chat", "tin nhắn", "trợ giúp", "yêu cầu hàng mẫu", "hỗ trợ",
     "seller center", "học viện", "tiktok shop", "người bán", "cài đặt", "la bàn",
-    "quảng cáo", "thông báo", "trợ lý", "sốp", "chạm", "chạm chính"
+    "quảng cáo", "thông báo", "trợ lý", "sốp", "chạm", "chạm chính",
+    "nhiệm vụ", "tiến hành", "đang tiến hành", "nhiệm vụ đang tiến hành",
+    "quản lý", "chiến dịch", "khuyến mại", "khuyến mãi", "tiếp thị", "sản phẩm",
+    "đơn hàng", "tài chính", "dịch vụ", "công cụ", "bước", "marketing", "affiliate"
   ];
 
   function sanitizeShopName(raw, shopId) {
@@ -451,10 +458,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                .trim();
 
     const lower = name.toLowerCase();
-    const isBad = !name || name.length < 2 || FORBIDDEN_SHOP_NAMES.some(f => lower === f || lower.startsWith(f));
+    const isBad = !name || name.length < 2 || FORBIDDEN_SHOP_NAMES.some(f => lower === f || lower.startsWith(f) || lower.includes(f));
     if (isBad) {
       if (sId && KNOWN_SHOP_NAMES[sId]) return KNOWN_SHOP_NAMES[sId];
-      return sId ? `Shop ${sId.slice(-4)}` : "Sốp";
+      return "Hannah VN";
     }
     return name;
   }
@@ -486,7 +493,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (!shopName && shopId) {
           const saved = await chrome.storage.local.get([`kocvip_shop_name_${shopId}`, "kocvip_shop_name"]);
           const cand = saved?.[`kocvip_shop_name_${shopId}`] || saved?.kocvip_shop_name;
-          if (cand && !FORBIDDEN_SHOP_NAMES.some(f => cand.toLowerCase().startsWith(f))) {
+          if (cand && !FORBIDDEN_SHOP_NAMES.some(f => cand.toLowerCase().includes(f))) {
             shopName = sanitizeShopName(cand, shopId);
           }
         }
@@ -663,7 +670,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             "https://seller-us.tiktok.com/*",
           ]
         });
-        const activeSeller = sellerTabs.find(t => !t.discarded && t.url && !/login|passport/i.test(t.url));
+        const activeSeller = sellerTabs.find(t => !t.discarded && t.url && !/login|passport|ads-creation/i.test(t.url));
         if (activeSeller?.id) {
           queryTabId = activeSeller.id;
           console.log(`[KOC VIP] Tìm thấy tab TikTok Seller Shop (${queryTabId}), ưu tiên quét trực tiếp.`);
@@ -936,6 +943,80 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           skus.push(String(p.seller_sku || p.outer_product_id || p.external_product_id).trim());
         }
 
+        // Xây dựng bản đồ thuộc tính biến thể cấp sản phẩm
+        const attrValueMap = new Map();
+        const rawAttrs = p.sales_attributes || p.sales_properties || p.attributes || p.product_attributes || [];
+        if (Array.isArray(rawAttrs)) {
+          for (const attr of rawAttrs) {
+            const vals = attr.attribute_values || attr.values || attr.prop_values || attr.property_values || [];
+            if (Array.isArray(vals)) {
+              for (const val of vals) {
+                const vid = String(val.id || val.value_id || val.vid || "");
+                const vname = String(val.name || val.value_name || val.prop_value || "").trim();
+                if (vid && vname) attrValueMap.set(vid, vname);
+              }
+            }
+          }
+        }
+
+        const skuDetails = skuList.map((s, sIdx) => {
+          if (typeof s === "string") {
+            return { skuId: s, sellerSku: s, specName: s };
+          }
+          const skuId = String(s.skuId || s.sku_id || s.id || "").trim();
+          const sellerSku = String(s.sellerSku || s.seller_sku || s.outer_sku_id || s.sku_code || s.ext_sku_id || skuId || `SKU ${sIdx + 1}`).trim();
+          let specName = "";
+
+          const propArrays = [
+            s.sales_properties,
+            s.sku_sale_props,
+            s.sale_props,
+            s.sales_attributes,
+            s.sale_attributes,
+            s.properties,
+            s.sku_properties,
+            s.sales_property_list,
+            s.spec_values,
+            s.spec_value_list,
+            s.prop_values
+          ];
+          for (const arr of propArrays) {
+            if (Array.isArray(arr) && arr.length > 0) {
+              const joined = arr.map(sp => typeof sp === "string" ? sp : (sp.value_name || sp.prop_value || sp.value || sp.name || sp.attribute_value || "")).filter(Boolean).join(" - ");
+              if (joined) {
+                specName = joined;
+                break;
+              }
+            }
+          }
+
+          if (!specName && attrValueMap.size > 0) {
+            const valIds = [
+              ...(Array.isArray(s.sales_attribute_value_ids) ? s.sales_attribute_value_ids : []),
+              ...(Array.isArray(s.attribute_value_ids) ? s.attribute_value_ids : []),
+              ...(Array.isArray(s.value_ids) ? s.value_ids : []),
+            ];
+            const mappedNames = valIds.map(vid => attrValueMap.get(String(vid))).filter(Boolean);
+            if (mappedNames.length > 0) {
+              specName = mappedNames.join(" - ");
+            }
+          }
+
+          if (!specName) {
+            specName = String(s.variation_name || s.variation || s.sku_name || s.spec_name || s.specification || s.name || s.title || "").trim();
+          }
+
+          if (/^biến\s*thể/i.test(specName) || /^phân\s*loại\s*\d+$/i.test(specName) || /default|mặc\s*định/i.test(specName)) {
+            specName = "";
+          }
+
+          return {
+            skuId: skuId || sellerSku,
+            sellerSku: sellerSku || skuId,
+            specName: (specName && specName !== sellerSku) ? specName : (s.sku_name || s.variation_name || "")
+          };
+        }).filter(Boolean);
+
         const imageUrl = (
           p.image?.url_list?.[0] ||
           p.image?.thumb_url_list?.[0] ||
@@ -967,6 +1048,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           commissionRate,
           adsCommissionRate,
           skus,
+          skuDetails: skuDetails.length ? skuDetails : (seedItem.skuDetails || []),
         };
       }).filter(p => {
         if (!p.productId) return false;
